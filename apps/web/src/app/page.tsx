@@ -8,6 +8,7 @@ const STATS: { key: string; label: string }[] = [
   { key: "awaiting_approval", label: "Awaiting you" },
   { key: "verified", label: "Verified" },
   { key: "draft_generated", label: "Drafted" },
+  { key: "revision_required", label: "Needs revision" },
   { key: "image_generated", label: "Rendered" },
   { key: "published", label: "Published" },
   { key: "rejected", label: "Rejected" },
