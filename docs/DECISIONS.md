@@ -30,3 +30,23 @@ all secrets live in Actions secrets.
 Instagram publishing needs a public HTTPS URL for the image, not a file upload
 from disk. Committing renders to `media/` gives a stable, free, public URL and
 an audit trail of every image ever published.
+
+## 2026-12-31 (revised) — Blood Browser *can* render Bengali
+
+The earlier caution in this file was based on the vendor's limitations page,
+so it was tested instead of assumed. Blood Browser 0.1.14, Noto Sans Bengali
+variable font, 1080x1350 viewport:
+
+- `ক্ষ জ্ঞ র্য দ্ধ ঞ্চ ন্ত্র স্থ হ্ম ্র` all shape correctly. Conjuncts form, the
+  reph sits where it should, matras position correctly.
+- Line breaking follows the 1080px box.
+- `--full-page` from a 1280x720 viewport **clipped the headline's ascenders**.
+  At `--viewport 1080x1350 --scale 1` the same page renders fully. The clip is
+  a capture-size artefact, not a shaping bug.
+- The bold weight did not apply: the variable font's default instance was used.
+  Ship static weight files (NotoSansBengali-Bold.ttf) rather than the variable
+  font for the render path.
+
+Conclusion: Chromium is no longer *required* for the PNG. The render path keeps
+a Chromium fallback and Phase 6 still runs a pixel A/B before the default
+flips, because one good page is not a typesetting guarantee.
