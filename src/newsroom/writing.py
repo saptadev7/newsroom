@@ -172,4 +172,12 @@ def run_review(conn, settings: Settings, draft_id) -> dict:
     draft_status, story_status = status_map[verdict]
     conn.execute("UPDATE content_drafts SET status=%s WHERE id=%s", (draft_status, draft_id))
     conn.execute("UPDATE stories SET status=%s WHERE id=%s", (story_status, row["story_id"]))
+    # Revision loop: feed feedback back into a new write job (bounded by version count).
+    if verdict == "needs_revision":
+        v = conn.execute(
+            "SELECT COUNT(*) AS n FROM content_drafts WHERE story_id=%s", (row["story_id"],)
+        ).fetchone()["n"]
+        if v < 3:
+            enqueue(conn, "write", {"story_id": str(row["story_id"])},
+                    dedupe_key=f"write:{row['story_id']}:v{v+1}")
     return {"draft_id": str(draft_id), "story_id": str(row["story_id"]), "verdict": verdict}
