@@ -45,7 +45,7 @@ class Settings(BaseSettings):
 
     worker_id: str = ""
     job_batch: int = 5
-    job_lease_seconds: int = 1800
+    job_lease_seconds: int = 240  # below 10-min cron so dead workers recover next tick
     backoff_base_seconds: int = 60
     backoff_max_seconds: int = 3600
 

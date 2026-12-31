@@ -143,3 +143,28 @@ def test_heartbeat_upserts_one_row_per_worker(conn):
         assert rows["note"] == "second"
     finally:
         conn.execute("DELETE FROM heartbeat WHERE worker = %s", (worker,))
+
+
+def test_requeue_stale_recovers_dead_worker(conn, settings):
+    key = _key()
+    try:
+        enqueue(conn, "noop", dedupe_key=key)
+        # Simulate a worker that claimed the job then died.
+        conn.execute(
+            """UPDATE jobs SET status='running', locked_by='worker-dead',
+               locked_at = now() - interval '10 minutes', attempts=1
+               WHERE dedupe_key=%s""",
+            (key,),
+        )
+        row = conn.execute("SELECT id,status FROM jobs WHERE dedupe_key=%s", (key,)).fetchone()
+        assert row["status"] == "running"
+        n = requeue_stale(conn, settings.job_lease_seconds)
+        assert n >= 1
+        row2 = conn.execute("SELECT status,locked_by FROM jobs WHERE id=%s", (row["id"],)).fetchone()
+        assert row2["status"] == "pending"
+        assert row2["locked_by"] is None
+        # can be claimed again
+        claimed2 = [j for j in claim_jobs(conn, "worker-b", 50) if str(j["id"]) == str(row["id"])]
+        assert len(claimed2) == 1
+    finally:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key = %s", (key,))

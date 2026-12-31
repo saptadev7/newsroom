@@ -54,6 +54,8 @@ Resume here. Update this file at the end of every working session.
 - QuotaError: rate-limit/quota LLM failures park the job for 6h (no retry burn/DLQ spiral)
 - scripts/backup.py exports key tables to JSON (no pg_dump dependency)
 - tick remains idempotent; failed stories don't stop the batch
+- lease lowered to 240s (below 10-min cron); requeue_stale recovers dead workers (test added)
+- repaired 24 stranded running research jobs
 - still missing: real cron scheduler guarantee, alerts, restore drill
 
 ## Phase 7 - partial
