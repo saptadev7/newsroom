@@ -41,8 +41,20 @@ Resume here. Update this file at the end of every working session.
 - proof: 40 items -> 40 stories -> re-run 0 new / 40 duplicates, 0 errors
 - live dashboard reads the same rows: "40 stories tracked"
 
-Known gap: Google News links are news.google.com redirect stubs, not publisher
-URLs. Phase 3 must resolve them before research can cite sources properly.
+## Phase 3 - complete (core)
+
+- Google News redirect stubs removed; direct publisher RSS feeds used (BBC, Hindu, IE, Al Jazeera)
+- research.py: fetches article (resolves redirects), extracts text, Gemini extracts structured report, Groq verifies claims
+- verification_claims + research_reports stored; story moves to verified/verification_failed
+- discovery enqueues research jobs (dedupe_key research:<story_id>); handler registered
+- proof: stories verified with claim-level support/contradiction counts (0 contradicted in sample)
+
+## Phase 4 - partial
+
+- llm.py: task->model chain, provider fallback, JSON parse/clean, agent_runs audit rows
+- missing: real quota accounting/parking by provider budget, per-task configurable chains from settings table
+
+Known gap: Google News links are news.google.com redirect stubs (removed from defaults).
 
 ## Known gaps (deliberate, tracked)
 

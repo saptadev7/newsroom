@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .db import enqueue
 from .discovery_feed import parse_feed
 from .fetchers import make_fetcher
 from .normalize import canonical_url, digest, fingerprint, normalize_title
@@ -74,9 +75,16 @@ def store_item(conn, source, item) -> bool:
     if conn.execute("SELECT 1 FROM stories WHERE title_hash = %s", (title_hash,)).fetchone():
         return False
 
-    conn.execute(
+    story = conn.execute(
         "INSERT INTO stories (canonical_url, url_hash, title, title_hash, fingerprint, "
-        "source_id, status) VALUES (%s, %s, %s, %s, %s, %s, 'discovered')",
+        "source_id, status) VALUES (%s, %s, %s, %s, %s, %s, 'discovered') RETURNING id",
         (canon, url_hash, title, title_hash, fp, source["id"]),
+    ).fetchone()
+    # Discovery only queues research; the tick does the work.
+    enqueue(
+        conn,
+        "research",
+        {"story_id": str(story["id"])},
+        dedupe_key=f"research:{story['id']}",
     )
     return True

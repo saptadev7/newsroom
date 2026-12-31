@@ -1,4 +1,5 @@
 import sys
+
 from newsroom.config import get_settings
 from newsroom.db import connection
 

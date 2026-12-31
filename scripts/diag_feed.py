@@ -1,4 +1,5 @@
 import sys
+
 from newsroom.config import get_settings
 from newsroom.discovery_feed import parse_feed
 from newsroom.fetchers import make_fetcher

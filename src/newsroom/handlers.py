@@ -19,6 +19,14 @@ def _noop(_conn: psycopg.Connection, _payload: dict) -> None:
     return None
 
 
+def _research(conn: psycopg.Connection, payload: dict) -> None:
+    from .config import get_settings
+    from .research import run_research
+
+    run_research(conn, get_settings(), payload["story_id"])
+
+
 HANDLERS: dict[str, Handler] = {
     "noop": _noop,
+    "research": _research,
 }
