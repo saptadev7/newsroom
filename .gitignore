@@ -19,3 +19,4 @@ apps/web/.wrangler/
 apps/web/.env.local
 apps/web/next-env.d.ts
 apps/web/tsconfig.tsbuildinfo
+apps/web/.open-next/

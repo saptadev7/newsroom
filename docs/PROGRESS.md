@@ -6,41 +6,44 @@ Resume here. Update this file at the end of every working session.
 
 | Phase | Scope | State |
 | --- | --- | --- |
-| 0 | Repo, schema, queue, tick, providers, first green run | **done** |
-| 1 | Worker API + dashboard shell (approve from phone) | next |
+| 0 | Repo, schema, queue, tick, providers, first green run | done |
+| 1 | Worker (Next.js on Cloudflare via OpenNext) + dashboard, signed-cookie auth, approve path | done |
 | 2 | Discovery: RSS/Atom, Google News RSS, GDELT, dedupe | not started |
 | 3 | Research + verification agents | not started |
 | 4 | Provider router with fallback, quota accounting, agent_runs | not started |
 | 5 | Bengali writing + editorial review loop | not started |
 | 6 | PNG renderer (Blood Browser default, Chromium fallback) + QA | not started |
 | 7 | Instagram publisher (Meta Graph) | not started |
-| 8 | Hardening: DLQ, backups, restart soak | not started |
+| 8 | Hardening: DLQ, backups, restart soak, cron fallback | open |
 
-## Phase 0 — done, each item proven
+## Phase 0 - complete
 
-- [x] Public repo `github.com/saptadev7/newsroom`, uv + hatchling
-- [x] `0001_init.sql` on Neon (Singapore); re-runs are no-ops
-- [x] Queue: atomic claim, retry+backoff, dead-letter, stale-lease recovery
-- [x] 27 tests green (22 pure logic, 5 integration against Neon)
-- [x] CI run 52976521612: migrate + tick + heartbeat written by the runner
-- [x] Secrets in Actions: DATABASE_URL, GEMINI_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY
-- [x] Providers verified with real Bengali (Gemini + Groq). OpenRouter free is a
-      last resort only.
-- [x] Blood Browser 0.1.14 in WSL, Bengali shaping confirmed, registered as MCP
-- [x] `scripts/status.py` for queue/worker truth without a dashboard
+(As before: queue, schema, 27 tests, first green Actions run, provider verification, Blood Browser 0.1.14 in WSL + registered as MCP.)
+
+## Phase 1 - complete
+
+- apps/web: Next.js 15 (App Router, TypeScript, Tailwind 3) reading Neon
+- Auth: single password, HMAC-signed httpOnly cookie (7 days)
+- Dashboard: counts, pipeline status, story list with status chips,
+  Bengali headline rendering, approve/reject on awaiting_approval only
+- Approve writes an approvals row (auditable) and moves the story to
+  approved/rejected - the next pipeline step can pick it up
+- Proof: seeded a demo story, logged in, approved it, confirmed the DB row
+- Deployed to Cloudflare Workers (OpenNext): https://newsroom.saptadevchatterjee13.workers.dev
+- Deployed URL verified live: login, dashboard, data, approve
 
 ## Known gaps (deliberate, tracked)
 
+- Scheduled GitHub cron has not fired yet (30+ min for a new repo). The
+  dashboard shows "last tick N min ago - late" which is the designed signal.
+  Phase 8 must add a real scheduler (Cloudflare cron or an external pinger).
 - Blood Browser is not used by the renderer yet; Phase 6 runs the pixel A/B.
-- OpenRouter free models return empty `content` (reasoning tokens) — the router
+- OpenRouter free models return empty content (reasoning tokens) - the router
   must treat empty content as failure. Phase 4.
-- Workflows are committed via the web UI: the active gh token lacks
-  `workflow` scope. `gh auth refresh -s workflow` fixes it if needed.
-- `keepalive.yml` is excluded locally until that scope exists, so scheduled
-  ticks could be disabled after 60 days. Tracked in Phase 8.
+- keepalive.yml is parked until the gh token gets the workflow scope.
 
 ## Next action
 
-Phase 1: Cloudflare Worker API (`/stories`, `/approve`) + Next.js dashboard,
-reading the queue and approving a draft. Gate: cold start → login → approve from
-a phone.
+Phase 2: discovery (RSS/Atom, Google News RSS, GDELT) behind the same tick, with
+duplicate detection (exact URL, title hash, and the candidate score in
+normalize.py). Gate: 3 sources configured, 1 real story, duplicates merged.
