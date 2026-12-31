@@ -123,7 +123,8 @@ def run_write(conn, settings: Settings, story_id) -> dict:
 def run_review(conn, settings: Settings, draft_id) -> dict:
     row = conn.execute(
         """SELECT d.id, d.story_id, d.headline, d.dek, d.body_paragraphs,
-                  r.confirmed_facts, r.unverified, r.allegations
+                  r.summary_english, r.confirmed_facts, r.unverified, r.allegations,
+                  r.official_statements
            FROM content_drafts d
            JOIN research_reports r ON r.story_id = d.story_id
            WHERE d.id = %s""",
@@ -150,34 +151,53 @@ def run_review(conn, settings: Settings, draft_id) -> dict:
     if verdict not in ("approved", "needs_revision", "rejected"):
         verdict = "needs_revision"
 
+    # Mechanical gate is the real publish blocker (no human approval).
+    from .gate import evaluate_gate
+    gate = evaluate_gate(
+        {"headline": row["headline"], "dek": row["dek"], "body_paragraphs": row["body_paragraphs"]},
+        {
+            "confirmed_facts": row["confirmed_facts"],
+            "official_statements": row["official_statements"],
+            "summary_english": row["summary_english"],
+        },
+    )
+    final_verdict = "approved" if gate["ok"] else "needs_revision"
+    feedback = list(review.get("feedback") or [])
+    if not gate["ok"]:
+        feedback = gate["reasons"] + feedback
+
     conn.execute(
         """INSERT INTO editorial_reviews (draft_id, verdict, feedback, checks, provider, model)
            VALUES (%s,%s,%s::jsonb,%s::jsonb,%s,%s)""",
         (
-            draft_id, verdict,
-            json.dumps(review.get("feedback") or [], ensure_ascii=False),
-            json.dumps(review.get("checks") or {}, ensure_ascii=False),
-            "groq", settings.model_second_opinion,
+            draft_id, final_verdict,
+            json.dumps(feedback, ensure_ascii=False),
+            json.dumps({"gate": gate, "llm": review.get("checks") or {}}, ensure_ascii=False),
+            "gate+groq", settings.model_second_opinion,
         ),
     )
 
     status_map = {
-        "approved": ("approved", "awaiting_approval"),
+        "approved": ("approved", "approved"),  # machine-approved, no human gate
         "needs_revision": ("revision_required", "revision_required"),
         "rejected": ("rejected", "rejected"),
     }
-    draft_status, story_status = status_map[verdict]
+    draft_status, story_status = status_map[final_verdict]
     conn.execute("UPDATE content_drafts SET status=%s WHERE id=%s", (draft_status, draft_id))
     conn.execute("UPDATE stories SET status=%s WHERE id=%s", (story_status, row["story_id"]))
-    if verdict == "approved":
+    if final_verdict == "approved":
         enqueue(conn, "render", {"draft_id": str(draft_id), "story_id": str(row["story_id"])},
                 dedupe_key=f"render:{draft_id}")
-    # Revision loop: feed feedback back into a new write job (bounded by version count).
-    if verdict == "needs_revision":
+    if final_verdict == "needs_revision":
         v = conn.execute(
             "SELECT COUNT(*) AS n FROM content_drafts WHERE story_id=%s", (row["story_id"],)
         ).fetchone()["n"]
         if v < 3:
             enqueue(conn, "write", {"story_id": str(row["story_id"])},
                     dedupe_key=f"write:{row['story_id']}:v{v+1}")
-    return {"draft_id": str(draft_id), "story_id": str(row["story_id"]), "verdict": verdict}
+    return {
+        "draft_id": str(draft_id),
+        "story_id": str(row["story_id"]),
+        "verdict": final_verdict,
+        "gate": gate,
+    }

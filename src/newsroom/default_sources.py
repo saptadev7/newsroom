@@ -9,7 +9,6 @@ which the editorial rules require.
 DEFAULT_SOURCES = [
     {'name': 'BBC World', 'url': 'https://feeds.bbci.co.uk/news/rss.xml', 'kind': 'rss'},
     {'name': 'BBC South Asia', 'url': 'https://feeds.bbci.co.uk/news/world/asia/rss.xml', 'kind': 'rss'},
-    {'name': 'The Hindu National', 'url': 'https://www.thehindu.com/news/national/feeder/default.rss', 'kind': 'rss'},
     {'name': 'Indian Express India', 'url': 'https://indianexpress.com/section/india/feed/', 'kind': 'rss'},
     {'name': 'Al Jazeera', 'url': 'https://www.aljazeera.com/xml/rss/all.xml', 'kind': 'rss'},
 ]
