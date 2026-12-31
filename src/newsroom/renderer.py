@@ -93,6 +93,26 @@ def render_html_to_png(html: str, out: Path) -> Path:
     return out
 
 
+def upload_render(path: Path, key: str, settings: Settings) -> str | None:
+    """Optional R2/S3-compatible upload. Returns public URL or None when not configured."""
+    endpoint = (os.getenv("R2_ENDPOINT") or "").strip()
+    bucket = (os.getenv("R2_BUCKET") or "").strip()
+    public_base = (os.getenv("R2_PUBLIC_BASE") or "").strip().rstrip("/")
+    access = (os.getenv("R2_ACCESS_KEY_ID") or "").strip()
+    secret = (os.getenv("R2_SECRET_ACCESS_KEY") or "").strip()
+    if not (endpoint and bucket and public_base and access and secret):
+        return None
+    # Minimal S3 PUT with boto3 if available; else skip (keeps $0/no hard dep).
+    try:
+        import boto3
+        s3 = boto3.client("s3", endpoint_url=endpoint,
+                          aws_access_key_id=access, aws_secret_access_key=secret)
+        s3.upload_file(str(path), bucket, key, ExtraArgs={"ContentType": "image/png"})
+        return f"{public_base}/{key}"
+    except Exception:
+        return None
+
+
 def run_render(conn, settings: Settings, draft_id) -> dict:
     row = conn.execute(
         """SELECT d.id, d.story_id, d.headline, d.dek, d.body_paragraphs, d.sources
@@ -117,12 +137,15 @@ def run_render(conn, settings: Settings, draft_id) -> dict:
 
     size = png_size(out)
     ok = size == (W, H) and out.stat().st_size > 10_000
+    public_url = upload_render(out, f"renders/{out.name}", settings) if ok else None
     conn.execute(
-        """INSERT INTO generated_images (draft_id, page_no, attempt, path, width, height, status)
-           VALUES (%s,1,1,%s,%s,%s,%s)
+        """INSERT INTO generated_images
+               (draft_id, page_no, attempt, path, public_url, width, height, status)
+           VALUES (%s,1,1,%s,%s,%s,%s,%s)
            ON CONFLICT (draft_id, page_no, attempt) DO UPDATE SET path=EXCLUDED.path,
+             public_url=COALESCE(EXCLUDED.public_url, generated_images.public_url),
              width=EXCLUDED.width, height=EXCLUDED.height, status=EXCLUDED.status""",
-        (row["id"], str(out), (size or (0, 0))[0], (size or (0, 0))[1],
+        (row["id"], str(out), public_url, (size or (0, 0))[0], (size or (0, 0))[1],
          "passed" if ok else "failed"),
     )
     if ok:
