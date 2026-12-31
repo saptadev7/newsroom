@@ -1,0 +1,70 @@
+"""Typed configuration. Nothing reads os.environ directly except this module."""
+
+from __future__ import annotations
+
+import os
+import socket
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime configuration, loaded from the environment or a local .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=False
+    )
+
+    database_url: str = ""
+
+    gemini_api_key: str = ""
+    openrouter_api_key: str = ""
+    groq_api_key: str = ""
+
+    # Task to model mapping. Kept as strings so a dead model ID is a config
+    # change, never a code change.
+    model_writing: str = "gemini-2.5-pro"
+    model_research: str = "gemini-2.5-flash"
+    model_classify: str = "gemini-2.5-flash"
+    model_second_opinion: str = "qwen/qwen3-235b-a22b:free"
+
+    # blood | playwright | http - see src/newsroom/fetchers.
+    fetcher: Literal["blood", "playwright", "http"] = "http"
+
+    agent_reach_daily_cap: int = 20
+    publish_enabled: bool = False
+
+    worker_id: str = ""
+    job_batch: int = 5
+    job_lease_seconds: int = 1800
+    backoff_base_seconds: int = 60
+    backoff_max_seconds: int = 3600
+
+    @field_validator("database_url")
+    @classmethod
+    def _strip_quotes(cls, value: str) -> str:
+        return value.strip().strip('"').strip("'")
+
+    @field_validator("worker_id")
+    @classmethod
+    def _default_worker_id(cls, value: str) -> str:
+        if value:
+            return value
+        run = os.environ.get("GITHUB_RUN_ID")
+        return f"{socket.gethostname()}-{run}" if run else socket.gethostname()
+
+    def require_database(self) -> str:
+        if not self.database_url:
+            raise RuntimeError(
+                "DATABASE_URL is not set. For local work copy .env.example to .env and "
+                "paste the Neon connection string; in CI it comes from Actions secrets."
+            )
+        return self.database_url
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

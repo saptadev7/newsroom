@@ -1,0 +1,137 @@
+"""Command line entry point: `newsroom <command>`.
+
+Used identically by a developer on Windows and by the GitHub Actions tick.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import traceback
+
+from . import __version__
+from .config import get_settings
+from .db import (
+    claim_jobs,
+    connection,
+    enqueue,
+    fail_job,
+    finish_job,
+    heartbeat,
+    migrate,
+    requeue_stale,
+)
+from .handlers import HANDLERS
+
+
+def _cmd_migrate(_args) -> int:
+    applied = migrate()
+    print(json.dumps({"applied": applied}))
+    return 0
+
+
+def _cmd_heartbeat(_args) -> int:
+    settings = get_settings()
+    with connection(settings) as conn:
+        heartbeat(conn, settings.worker_id, note=f"cli v{__version__}")
+    print(json.dumps({"worker": settings.worker_id, "ok": True}))
+    return 0
+
+
+def _cmd_enqueue(args) -> int:
+    settings = get_settings()
+    with connection(settings) as conn:
+        created = enqueue(
+            conn,
+            args.kind,
+            json.loads(args.payload) if args.payload else {},
+            dedupe_key=args.dedupe_key,
+            priority=args.priority,
+        )
+    print(json.dumps({"enqueued": created, "kind": args.kind}))
+    return 0
+
+
+def _cmd_tick(args) -> int:
+    """One work cycle: recover leases, claim due jobs, run them, exit.
+
+    This is the only thing that runs in production, every 10 minutes. It is
+    deliberately short-lived: a cancelled run loses nothing, because every
+    story's progress is a row status, not process memory.
+    """
+    settings = get_settings()
+    ran = 0
+    failed = 0
+    with connection(settings) as conn:
+        requeued = requeue_stale(conn, settings.job_lease_seconds)
+        heartbeat(conn, settings.worker_id, note=args.note or "tick")
+        jobs = claim_jobs(conn, settings.worker_id, args.limit)
+    if requeued:
+        print(json.dumps({"requeued_stale": requeued}))
+
+    for job in jobs:
+        handler = HANDLERS.get(job["kind"])
+        with connection(settings) as conn:
+            try:
+                if handler is None:
+                    raise LookupError(f"no handler registered for kind {job['kind']!r}")
+                handler(conn, job["payload"])
+                finish_job(conn, job["id"])
+                ran += 1
+                print(json.dumps({"job": str(job["id"]), "kind": job["kind"], "status": "done"}))
+            except Exception as exc:  # noqa: BLE001 - a bad story must not stop the tick
+                failed += 1
+                state = fail_job(conn, job, f"{type(exc).__name__}: {exc}", settings)
+                print(
+                    json.dumps(
+                        {
+                            "job": str(job["id"]),
+                            "kind": job["kind"],
+                            "status": state,
+                            "error": f"{type(exc).__name__}: {exc}"[:400],
+                        }
+                    )
+                )
+                if args.verbose:
+                    traceback.print_exc()
+    print(json.dumps({"claimed": len(jobs), "ok": ran, "failed": failed}))
+    return 0 if failed == 0 else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="newsroom", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"newsroom {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("migrate", help="apply pending db/migrations/*.sql").set_defaults(
+        func=_cmd_migrate
+    )
+    sub.add_parser("heartbeat", help="write one heartbeat row").set_defaults(func=_cmd_heartbeat)
+
+    tick = sub.add_parser("tick", help="recover leases, claim and run due jobs, exit")
+    tick.add_argument("--limit", type=int, default=get_settings().job_batch)
+    tick.add_argument("--note", default="")
+    tick.add_argument("-v", "--verbose", action="store_true")
+    tick.set_defaults(func=_cmd_tick)
+
+    enq = sub.add_parser("enqueue", help="add a job by hand (debugging)")
+    enq.add_argument("kind")
+    enq.add_argument("--payload", default="")
+    enq.add_argument("--dedupe-key", default=None)
+    enq.add_argument("--priority", type=int, default=100)
+    enq.set_defaults(func=_cmd_enqueue)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
