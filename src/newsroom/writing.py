@@ -172,6 +172,9 @@ def run_review(conn, settings: Settings, draft_id) -> dict:
     draft_status, story_status = status_map[verdict]
     conn.execute("UPDATE content_drafts SET status=%s WHERE id=%s", (draft_status, draft_id))
     conn.execute("UPDATE stories SET status=%s WHERE id=%s", (story_status, row["story_id"]))
+    if verdict == "approved":
+        enqueue(conn, "render", {"draft_id": str(draft_id), "story_id": str(row["story_id"])},
+                dedupe_key=f"render:{draft_id}")
     # Revision loop: feed feedback back into a new write job (bounded by version count).
     if verdict == "needs_revision":
         v = conn.execute(

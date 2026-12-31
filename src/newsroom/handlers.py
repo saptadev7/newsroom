@@ -40,9 +40,17 @@ def _review(conn: psycopg.Connection, payload: dict) -> None:
     run_review(conn, get_settings(), payload["draft_id"])
 
 
+def _render(conn: psycopg.Connection, payload: dict) -> None:
+    from .config import get_settings
+    from .renderer import run_render
+
+    run_render(conn, get_settings(), payload["draft_id"])
+
+
 HANDLERS: dict[str, Handler] = {
     "noop": _noop,
     "research": _research,
     "write": _write,
     "review": _review,
+    "render": _render,
 }

@@ -103,6 +103,29 @@ def _cmd_write(args) -> int:
     return 0
 
 
+def _cmd_render(args) -> int:
+    from .renderer import run_render
+
+    settings = get_settings()
+    with connection(settings) as conn:
+        if args.draft_id:
+            rows = [{"id": args.draft_id}]
+        else:
+            rows = conn.execute(
+                """SELECT d.id FROM content_drafts d
+                   LEFT JOIN generated_images g ON g.draft_id=d.id AND g.status='passed'
+                   WHERE g.id IS NULL
+                   ORDER BY d.created_at DESC LIMIT %s""",
+                (args.limit,),
+            ).fetchall()
+    results = []
+    for row in rows:
+        with connection(settings) as conn:
+            results.append(run_render(conn, settings, row["id"]))
+        print(json.dumps(results[-1], ensure_ascii=False, default=str))
+    return 0
+
+
 def _cmd_seed_sources(_args) -> int:
     from .default_sources import seed_sources
 
@@ -225,6 +248,11 @@ def build_parser() -> argparse.ArgumentParser:
     wr = sub.add_parser("write", help="generate Bengali drafts for verified stories")
     wr.add_argument("--limit", type=int, default=2)
     wr.set_defaults(func=_cmd_write)
+
+    rn = sub.add_parser("render", help="render a draft card to PNG")
+    rn.add_argument("--draft-id")
+    rn.add_argument("--limit", type=int, default=1)
+    rn.set_defaults(func=_cmd_render)
     return parser
 
 

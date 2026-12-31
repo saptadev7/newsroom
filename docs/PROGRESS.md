@@ -49,6 +49,14 @@ Resume here. Update this file at the end of every working session.
 - discovery enqueues research jobs (dedupe_key research:<story_id>); handler registered
 - proof: stories verified with claim-level support/contradiction counts (0 contradicted in sample)
 
+## Phase 6 - partial
+
+- renderer.py renders 1080x1350 Bengali HTML card via headless Edge/Chromium (system browser, $0)
+- QA: PNG header size check + file size; status passed/failed recorded in generated_images
+- handler + CLI wired; review approval enqueues render
+- proof: rendered real draft to 1080x1350 PNG (ok=true)
+- gaps: Blood Browser renderer path not wired; font bundling for CI; visual QA (overflow/contrast); upload/public URL
+
 ## Phase 4 - partial
 
 - llm.py: task->model chain, provider fallback, JSON parse/clean, agent_runs audit rows
