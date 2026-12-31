@@ -88,3 +88,60 @@ export async function counts(): Promise<Record<string, number>> {
   `) as { status: string; n: number }[];
   return Object.fromEntries(rows.map((r) => [r.status, r.n]));
 }
+
+
+export type StoryDetail = {
+  story: StoryRow;
+  draft: { id: string; version: number; headline: string; dek: string | null; body: string[]; status: string } | null;
+  review: { verdict: string; feedback: string[]; checks: Record<string, unknown> } | null;
+};
+
+export async function getStoryDetail(id: string): Promise<StoryDetail | null> {
+  const sql = db();
+  const rows = (await sql`
+    SELECT s.id, s.title, s.canonical_url, s.status, s.category, s.priority,
+           s.discovered_at, src.name AS source_name,
+           d.id AS draft_id, d.headline, d.dek, d.body_paragraphs, d.version, d.status AS draft_status,
+           g.path AS image_path
+    FROM stories s
+    LEFT JOIN sources src ON src.id = s.source_id
+    LEFT JOIN LATERAL (
+      SELECT id, headline, dek, body_paragraphs, version, status FROM content_drafts
+      WHERE story_id = s.id ORDER BY version DESC LIMIT 1
+    ) d ON true
+    LEFT JOIN LATERAL (
+      SELECT path FROM generated_images WHERE draft_id = d.id ORDER BY created_at DESC LIMIT 1
+    ) g ON true
+    WHERE s.id = ${id}::uuid
+  `) as Record<string, unknown>[];
+  if (!rows[0]) return null;
+  const r = rows[0];
+  const story: StoryRow = {
+    id: String(r.id), title: String(r.title), canonicalUrl: String(r.canonical_url),
+    status: String(r.status), category: (r.category as string) ?? null,
+    priority: Number(r.priority ?? 0), discoveredAt: new Date(r.discovered_at as string).toISOString(),
+    sourceName: (r.source_name as string) ?? null,
+    draftId: (r.draft_id as string) ?? null, headline: (r.headline as string) ?? null,
+    imagePath: (r.image_path as string) ?? null,
+  };
+  let draft: StoryDetail["draft"] = null;
+  if (r.draft_id) {
+    let body = r.body_paragraphs as unknown;
+    if (typeof body === "string") try { body = JSON.parse(body); } catch { body = []; }
+    draft = { id: String(r.draft_id), version: Number(r.version ?? 1), headline: String(r.headline ?? ""),
+      dek: (r.dek as string) ?? null, body: Array.isArray(body) ? body.map(String) : [],
+      status: String(r.draft_status ?? "draft") };
+  }
+  let review: StoryDetail["review"] = null;
+  if (r.draft_id) {
+    const rev = (await sql`SELECT verdict, feedback, checks FROM editorial_reviews WHERE draft_id = ${String(r.draft_id)}::uuid ORDER BY created_at DESC LIMIT 1`) as Record<string, unknown>[];
+    if (rev[0]) {
+      let feedback = rev[0].feedback as unknown;
+      if (typeof feedback === "string") try { feedback = JSON.parse(feedback); } catch { feedback = []; }
+      let checks = rev[0].checks as unknown;
+      if (typeof checks === "string") try { checks = JSON.parse(checks); } catch { checks = {}; }
+      review = { verdict: String(rev[0].verdict), feedback: Array.isArray(feedback)?feedback.map(String):[], checks: (checks && typeof checks==='object') ? checks as Record<string,unknown> : {} };
+    }
+  }
+  return { story, draft, review };
+}

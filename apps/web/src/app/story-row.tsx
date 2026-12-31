@@ -76,9 +76,9 @@ export function StoryRow({ story }: { story: Story }) {
         <span className="text-[11px] text-neutral-600">{when(story.discoveredAt)} IST</span>
       </div>
 
-      <p className="mt-2 font-bengali text-[17px] leading-relaxed text-neutral-100">
+      <a href={`/story/${story.id}`} className="mt-2 block font-bengali text-[17px] leading-relaxed text-neutral-100 hover:text-white">
         {story.headline ?? story.title}
-      </p>
+      </a>
 
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-neutral-500">
         <a
@@ -89,11 +89,7 @@ export function StoryRow({ story }: { story: Story }) {
         >
           {story.sourceName ?? new URL(story.canonicalUrl).hostname}
         </a>
-        {story.imagePath ? (
-          <a href={story.imagePath} target="_blank" rel="noreferrer" className="hover:text-neutral-300">
-            view image
-          </a>
-        ) : null}
+        {story.imagePath ? <span className="text-neutral-500">rendered</span> : null}
       </div>
 
       {canDecide ? (
