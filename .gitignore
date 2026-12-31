@@ -10,3 +10,12 @@ media/
 *.png
 !docs/**/*.png
 .venv-wsl/
+# Next.js dashboard
+apps/web/.next/
+apps/web/node_modules/
+apps/web/out/
+apps/web/.open-next/
+apps/web/.wrangler/
+apps/web/.env.local
+apps/web/next-env.d.ts
+apps/web/tsconfig.tsbuildinfo
