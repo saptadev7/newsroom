@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     fetcher: Literal["blood", "playwright", "http"] = "http"
 
     agent_reach_daily_cap: int = 20
+
+    # A feed offers everything it has; the newsroom only takes the newest few.
+    # Research costs model calls, and a free tier cannot absorb 150 stories.
+    max_items_per_source: int = 20
     publish_enabled: bool = False
 
     worker_id: str = ""

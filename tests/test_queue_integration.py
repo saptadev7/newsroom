@@ -18,7 +18,6 @@ from newsroom.db import (
     claim_jobs,
     enqueue,
     fail_job,
-    finish_job,
     heartbeat,
     migrate,
     requeue_stale,

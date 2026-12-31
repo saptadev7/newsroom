@@ -27,7 +27,29 @@ from .handlers import HANDLERS
 
 def _cmd_migrate(_args) -> int:
     applied = migrate()
-    print(json.dumps({"applied": applied}))
+    from .default_sources import seed_sources
+
+    with connection() as conn:
+        created = seed_sources(conn)
+    print(json.dumps({"applied": applied, "seeded_sources": created}))
+    return 0
+
+
+def _cmd_discover(args) -> int:
+    from .discovery import run_discovery
+
+    settings = get_settings()
+    with connection(settings) as conn:
+        print(json.dumps(run_discovery(conn, settings, force=args.force)))
+    return 0
+
+
+def _cmd_seed_sources(_args) -> int:
+    from .default_sources import seed_sources
+
+    with connection() as conn:
+        created = seed_sources(conn)
+    print(json.dumps({"created": created}))
     return 0
 
 
@@ -63,6 +85,12 @@ def _cmd_tick(args) -> int:
     settings = get_settings()
     ran = 0
     failed = 0
+    if not args.no_discover:
+        from .discovery import run_discovery
+
+        with connection(settings) as conn:
+            print(json.dumps({"discovery": run_discovery(conn, settings)}))
+
     with connection(settings) as conn:
         requeued = requeue_stale(conn, settings.job_lease_seconds)
         heartbeat(conn, settings.worker_id, note=args.note or "tick")
@@ -113,6 +141,9 @@ def build_parser() -> argparse.ArgumentParser:
     tick.add_argument("--limit", type=int, default=get_settings().job_batch)
     tick.add_argument("--note", default="")
     tick.add_argument("-v", "--verbose", action="store_true")
+    tick.add_argument(
+        "--no-discover", action="store_true", help="skip the discovery phase of this tick"
+    )
     tick.set_defaults(func=_cmd_tick)
 
     enq = sub.add_parser("enqueue", help="add a job by hand (debugging)")
@@ -121,6 +152,12 @@ def build_parser() -> argparse.ArgumentParser:
     enq.add_argument("--dedupe-key", default=None)
     enq.add_argument("--priority", type=int, default=100)
     enq.set_defaults(func=_cmd_enqueue)
+    sub.add_parser("seed-sources", help="insert default configured sources").set_defaults(
+        func=_cmd_seed_sources
+    )
+    disc = sub.add_parser("discover", help="run discovery once and print stats")
+    disc.add_argument("--force", action="store_true", help="ignore the per-source schedule")
+    disc.set_defaults(func=_cmd_discover)
     return parser
 
 

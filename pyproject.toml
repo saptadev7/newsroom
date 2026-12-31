@@ -37,3 +37,9 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Test fixtures, seed data and one-off scripts read better on one line.
+"tests/*" = ["E501"]
+"scripts/*" = ["E501"]
+"src/newsroom/default_sources.py" = ["E501"]

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import sys
-import uuid
 
 from newsroom.config import get_settings
 from newsroom.db import connection
