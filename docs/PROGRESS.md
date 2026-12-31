@@ -6,40 +6,41 @@ Resume here. Update this file at the end of every working session.
 
 | Phase | Scope | State |
 | --- | --- | --- |
-| 0 | Repo, schema, queue, tick, first green run | **done** |
-| 1 | Auth, dashboard shell, story browser | next |
+| 0 | Repo, schema, queue, tick, providers, first green run | **done** |
+| 1 | Worker API + dashboard shell (approve from phone) | next |
 | 2 | Discovery: RSS/Atom, Google News RSS, GDELT, dedupe | not started |
 | 3 | Research + verification agents | not started |
-| 4 | Provider router with fallback and quota accounting | not started |
+| 4 | Provider router with fallback, quota accounting, agent_runs | not started |
 | 5 | Bengali writing + editorial review loop | not started |
-| 6 | PNG renderer (Chromium) + geometric QA | not started |
+| 6 | PNG renderer (Blood Browser default, Chromium fallback) + QA | not started |
 | 7 | Instagram publisher (Meta Graph) | not started |
 | 8 | Hardening: DLQ, backups, restart soak | not started |
 
-## Phase 0 - complete
+## Phase 0 — done, each item proven
 
-Proven, not assumed:
+- [x] Public repo `github.com/saptadev7/newsroom`, uv + hatchling
+- [x] `0001_init.sql` on Neon (Singapore); re-runs are no-ops
+- [x] Queue: atomic claim, retry+backoff, dead-letter, stale-lease recovery
+- [x] 27 tests green (22 pure logic, 5 integration against Neon)
+- [x] CI run 52976521612: migrate + tick + heartbeat written by the runner
+- [x] Secrets in Actions: DATABASE_URL, GEMINI_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY
+- [x] Providers verified with real Bengali (Gemini + Groq). OpenRouter free is a
+      last resort only.
+- [x] Blood Browser 0.1.14 in WSL, Bengali shaping confirmed, registered as MCP
+- [x] `scripts/status.py` for queue/worker truth without a dashboard
 
-- [x] Repo public at `github.com/saptadev7/newsroom`, uv + hatchling
-- [x] `0001_init.sql` applied to Neon (Singapore), idempotent on re-run
-- [x] Queue: atomic claim, retry with backoff, dead-letter, stale-lease recovery
-- [x] 27 tests green (22 pure-logic, 5 integration against real Neon)
-- [x] `newsroom tick` runs in CI: run 52976521612, migrate + tick + heartbeat row
-- [x] `DATABASE_URL` in Actions secrets (no credential in the repo)
-- [x] Dashboard-free truth: `scripts/status.py` prints workers and queue state
+## Known gaps (deliberate, tracked)
 
-## Deliberate deviations
-
-- **No simhash.** Measured: real duplicates scored 0.59-0.80 lexically while
-  "approves"/"rejects" scored 0.54. No threshold separates them, so the code
-  ships an explicit two-stage design (identity, then candidacy + adjudicator).
-  See `normalize.py` docstring and `test_antonym_headlines_are_also_candidates`.
-- **No Redis/Celery.** See `docs/DECISIONS.md`.
-- **Workflows committed via the web UI** because the active gh token has no
-  `workflow` scope. Workflow edits from the CLI need
-  `gh auth refresh -s workflow` first.
+- Blood Browser is not used by the renderer yet; Phase 6 runs the pixel A/B.
+- OpenRouter free models return empty `content` (reasoning tokens) — the router
+  must treat empty content as failure. Phase 4.
+- Workflows are committed via the web UI: the active gh token lacks
+  `workflow` scope. `gh auth refresh -s workflow` fixes it if needed.
+- `keepalive.yml` is excluded locally until that scope exists, so scheduled
+  ticks could be disabled after 60 days. Tracked in Phase 8.
 
 ## Next action
 
-Phase 1: Cloudflare Worker API + Next.js dashboard (read the queue, approve a
-story), then Phase 2 discovery behind the same tick.
+Phase 1: Cloudflare Worker API (`/stories`, `/approve`) + Next.js dashboard,
+reading the queue and approving a draft. Gate: cold start → login → approve from
+a phone.
