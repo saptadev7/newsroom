@@ -126,6 +126,15 @@ def _cmd_render(args) -> int:
     return 0
 
 
+def _cmd_publish(args) -> int:
+    from .publisher import run_publish
+
+    settings = get_settings()
+    with connection(settings) as conn:
+        print(json.dumps(run_publish(conn, settings, args.story_id), default=str))
+    return 0
+
+
 def _cmd_seed_sources(_args) -> int:
     from .default_sources import seed_sources
 
@@ -253,6 +262,10 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--draft-id")
     rn.add_argument("--limit", type=int, default=1)
     rn.set_defaults(func=_cmd_render)
+
+    pub = sub.add_parser("publish", help="publish an approved story (requires Meta creds)")
+    pub.add_argument("--story-id", required=True)
+    pub.set_defaults(func=_cmd_publish)
     return parser
 
 

@@ -47,10 +47,18 @@ def _render(conn: psycopg.Connection, payload: dict) -> None:
     run_render(conn, get_settings(), payload["draft_id"])
 
 
+def _publish(conn: psycopg.Connection, payload: dict) -> None:
+    from .config import get_settings
+    from .publisher import run_publish
+
+    run_publish(conn, get_settings(), payload["story_id"])
+
+
 HANDLERS: dict[str, Handler] = {
     "noop": _noop,
     "research": _research,
     "write": _write,
     "review": _review,
     "render": _render,
+    "publish": _publish,
 }

@@ -49,6 +49,13 @@ Resume here. Update this file at the end of every working session.
 - discovery enqueues research jobs (dedupe_key research:<story_id>); handler registered
 - proof: stories verified with claim-level support/contradiction counts (0 contradicted in sample)
 
+## Phase 7 - partial
+
+- publisher.py: Meta Graph two-step publish (container -> publish), ONLY when META creds + public image URL exist
+- no creds/public URL => clear PublishError (no silent post, no fake success)
+- publications row recorded with draft uniqueness (idempotent)
+- handler + CLI wired; not auto-enqueued (human approval gate remains)
+
 ## Phase 6 - partial
 
 - renderer.py renders 1080x1350 Bengali HTML card via headless Edge/Chromium (system browser, $0)
