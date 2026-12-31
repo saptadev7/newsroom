@@ -8,7 +8,7 @@ Resume here. Update this file at the end of every working session.
 | --- | --- | --- |
 | 0 | Repo, schema, queue, tick, providers, first green run | done |
 | 1 | Worker (Next.js on Cloudflare via OpenNext) + dashboard, signed-cookie auth, approve path | done |
-| 2 | Discovery: RSS/Atom, Google News RSS, GDELT, dedupe | not started |
+| 2 | Discovery: feeds, per-source cap, identity dedupe | done |
 | 3 | Research + verification agents | not started |
 | 4 | Provider router with fallback, quota accounting, agent_runs | not started |
 | 5 | Bengali writing + editorial review loop | not started |
@@ -31,6 +31,18 @@ Resume here. Update this file at the end of every working session.
 - Proof: seeded a demo story, logged in, approved it, confirmed the DB row
 - Deployed to Cloudflare Workers (OpenNext): https://newsroom.saptadevchatterjee13.workers.dev
 - Deployed URL verified live: login, dashboard, data, approve
+
+## Phase 2 - complete
+
+- sources table drives everything; defaults seeded by a migrate (idempotent)
+- parse_feed handles RSS/Atom/Google News (all RSS 2.0); GDELT/sitemap parsers pending
+- run_discovery: per-source failure isolation, schedule advance, 20-item cap
+- dedupe on url_hash, url+title fingerprint, and title_hash (syndication)
+- proof: 40 items -> 40 stories -> re-run 0 new / 40 duplicates, 0 errors
+- live dashboard reads the same rows: "40 stories tracked"
+
+Known gap: Google News links are news.google.com redirect stubs, not publisher
+URLs. Phase 3 must resolve them before research can cite sources properly.
 
 ## Known gaps (deliberate, tracked)
 
