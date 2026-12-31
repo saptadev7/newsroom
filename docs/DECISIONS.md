@@ -50,3 +50,28 @@ variable font, 1080x1350 viewport:
 Conclusion: Chromium is no longer *required* for the PNG. The render path keeps
 a Chromium fallback and Phase 6 still runs a pixel A/B before the default
 flips, because one good page is not a typesetting guarantee.
+
+## 2026-12-31 — What the free tiers actually do
+
+Measured with `scripts/check_providers.py`, same Bengali prompt, one call each:
+
+| provider | model | result |
+| --- | --- | --- |
+| Gemini | `gemini-flash-lite-latest` | 1.1 s, correct Bengali |
+| Groq | `openai/gpt-oss-120b` | 0.8 s, correct Bengali |
+| OpenRouter | `nemotron-3-nano:free` | 6.8 s, **empty content** |
+| OpenRouter | `z-ai/glm-5.3:free` | 429, provider saturated |
+
+Consequences, not opinions:
+
+- **Two providers are usable, not three.** OpenRouter free is a last resort.
+  Its reasoning models burn the token budget on invisible thinking and return
+  an empty `content`, so the router must treat empty content as failure, not
+  as an answer.
+- `gemini-2.5-*` no longer exists. Current family is `gemini-3.8-flash` /
+  `gemini-flash-latest` / `gemini-flash-lite-latest`. The bigger models 503
+  under load while flash-lite keeps answering — so task routing must assume
+  the best model is often *unavailable*, not merely slower.
+- Bengali must never go through a `print()` on a default Windows console:
+  cp1252 raises `UnicodeEncodeError`. Both the CLI and the scripts reconfigure
+  stdout to UTF-8.

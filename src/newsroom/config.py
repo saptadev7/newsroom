@@ -26,10 +26,12 @@ class Settings(BaseSettings):
 
     # Task to model mapping. Kept as strings so a dead model ID is a config
     # change, never a code change.
-    model_writing: str = "gemini-2.5-pro"
-    model_research: str = "gemini-2.5-flash"
-    model_classify: str = "gemini-2.5-flash"
-    model_second_opinion: str = "qwen/qwen3-235b-a22b:free"
+    # Verified live on 2026-12-31 with scripts/check_providers.py.
+    # Free-tier IDs move; re-run that script before changing these.
+    model_writing: str = "gemini-flash-lite-latest"
+    model_research: str = "gemini-flash-latest"
+    model_classify: str = "gemini-flash-lite-latest"
+    model_second_opinion: str = "openai/gpt-oss-120b"
 
     # blood | playwright | http - see src/newsroom/fetchers.
     fetcher: Literal["blood", "playwright", "http"] = "http"
