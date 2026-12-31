@@ -49,6 +49,13 @@ Resume here. Update this file at the end of every working session.
 - discovery enqueues research jobs (dedupe_key research:<story_id>); handler registered
 - proof: stories verified with claim-level support/contradiction counts (0 contradicted in sample)
 
+## Phase 8 - partial
+
+- QuotaError: rate-limit/quota LLM failures park the job for 6h (no retry burn/DLQ spiral)
+- scripts/backup.py exports key tables to JSON (no pg_dump dependency)
+- tick remains idempotent; failed stories don't stop the batch
+- still missing: real cron scheduler guarantee, alerts, restore drill
+
 ## Phase 7 - partial
 
 - publisher.py: Meta Graph two-step publish (container -> publish), ONLY when META creds + public image URL exist

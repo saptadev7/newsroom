@@ -23,6 +23,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class QuotaError(LLMError):
+    """Provider quota/rate limit exhausted; job should be parked, not burned."""
+
+
 TICK = chr(96)
 
 

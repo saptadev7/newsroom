@@ -200,6 +200,19 @@ def _cmd_tick(args) -> int:
                 ran += 1
                 print(json.dumps({"job": str(job["id"]), "kind": job["kind"], "status": "done"}))
             except Exception as exc:  # noqa: BLE001 - a bad story must not stop the tick
+                from .llm import QuotaError
+                if isinstance(exc, QuotaError):
+                    # Park, don't burn attempts. Provider budget will reset later.
+                    conn.execute(
+                        """UPDATE jobs SET status='queued', locked_by=NULL, locked_at=NULL,
+                           run_after=now() + interval '6 hours',
+                           last_error=%s WHERE id=%s""",
+                        (f"parked(quota): {exc}"[:500], job["id"]),
+                    )
+                    print(json.dumps(
+                        {"job": str(job["id"]), "kind": job["kind"], "status": "parked"}
+                    ))
+                    continue
                 failed += 1
                 state = fail_job(conn, job, f"{type(exc).__name__}: {exc}", settings)
                 print(
