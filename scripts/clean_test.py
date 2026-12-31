@@ -1,6 +1,7 @@
 
 from newsroom.config import get_settings
 from newsroom.db import connection
+
 s=get_settings()
 with connection(s) as c:
     # clean up test debris from my bad test run

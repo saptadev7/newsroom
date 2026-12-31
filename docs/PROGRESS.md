@@ -73,6 +73,13 @@ Resume here. Update this file at the end of every working session.
 - proof: rendered real draft to 1080x1350 PNG (ok=true)
 - gaps: Blood Browser renderer path not wired; font bundling for CI; visual QA (overflow/contrast); upload/public URL
 
+## Track B convergence (measured)
+
+- 5 drafts generated; 4 reviewed, 1 pending (quota parked). 4/4 reviewed = needs_revision (factual:false).
+- Root cause: writer added details outside confirmed facts (numbers/names/rescue details not in report).
+- Fix applied: writer prompt/input restricted to confirmed_facts + official_statements only; shorter output.
+- Next: rerun reviews/writes after quota resets; target >=3/5 approved.
+
 ## Phase 4 - partial
 
 - llm.py: task->model chain, provider fallback, JSON parse/clean, agent_runs audit rows

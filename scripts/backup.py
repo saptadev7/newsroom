@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from newsroom.config import get_settings
@@ -22,7 +22,7 @@ if hasattr(sys.stdout, "reconfigure"):
 def main() -> int:
     out = Path("out") / "backups"
     out.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     payload = {"exported_at": stamp, "tables": {}}
     with connection(get_settings()) as conn:
         for t in TABLES:

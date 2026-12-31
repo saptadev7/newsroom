@@ -10,20 +10,17 @@ from .llm import complete_json
 
 WRITE_PROMPT = '''You are a senior Bengali newsroom editor. Write a straight news post in Bengali.
 
-Use ONLY the verified report below. Do not invent facts, numbers, quotes, or causes.
-If something is unverified or alleged, say so clearly in Bengali (e.g. অভিযোগ, দাবি করা হয়েছে, এখনও নিশ্চিত নয়).
-Keep it neutral. No sensationalism.
+CRITICAL: You may use ONLY the "Confirmed facts" and "Official statements" below.
+Do NOT use Reported claims, Allegations, Unverified, Timeline, or the Summary except to understand context.
+Do NOT add any number, name, date, quote, cause, or detail that is not written in Confirmed facts / Official statements.
+If a detail is missing, omit it. Short but fully supported is better than complete but invented.
 
 <report>
 Title: {title}
 Source: {url}
-Summary: {summary}
-Confirmed facts: {confirmed}
-Reported claims: {claims}
-Allegations: {allegations}
-Official statements: {official}
-Unverified: {unverified}
-Timeline: {timeline}
+Confirmed facts (ONLY allowed basis): {confirmed}
+Official statements (ONLY allowed basis): {official}
+DO NOT USE (for context only, forbidden in draft): claims={claims} allegations={allegations} unverified={unverified}
 </report>
 
 Reply with JSON only:
@@ -34,7 +31,7 @@ Reply with JSON only:
   "sources": ["source name or url"],
   "kind": "straight"
 }}
-Rules: 3-5 short paragraphs. body_paragraphs must be Bengali text. No markdown.'''
+Rules: 3-4 short paragraphs. Every sentence must be traceable to Confirmed facts or Official statements. Bengali text only. No markdown.'''
 
 REVIEW_PROMPT = '''You are the editorial reviewer. Check this Bengali draft against the verified report.
 
