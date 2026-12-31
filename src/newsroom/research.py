@@ -219,6 +219,9 @@ def run_research(conn, settings: Settings, story_id) -> dict:
 
     status = 'verification_failed' if contradicted else 'verified'
     conn.execute('UPDATE stories SET status = %s WHERE id = %s', (status, story_id))
+    if status == 'verified':
+        from .db import enqueue
+        enqueue(conn, 'write', {'story_id': str(story_id)}, dedupe_key=f'write:{story_id}')
 
     return {
         'story_id': str(story_id),

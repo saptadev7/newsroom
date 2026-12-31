@@ -26,7 +26,23 @@ def _research(conn: psycopg.Connection, payload: dict) -> None:
     run_research(conn, get_settings(), payload["story_id"])
 
 
+def _write(conn: psycopg.Connection, payload: dict) -> None:
+    from .config import get_settings
+    from .writing import run_write
+
+    run_write(conn, get_settings(), payload["story_id"])
+
+
+def _review(conn: psycopg.Connection, payload: dict) -> None:
+    from .config import get_settings
+    from .writing import run_review
+
+    run_review(conn, get_settings(), payload["draft_id"])
+
+
 HANDLERS: dict[str, Handler] = {
     "noop": _noop,
     "research": _research,
+    "write": _write,
+    "review": _review,
 }

@@ -76,6 +76,33 @@ def _cmd_research(args) -> int:
     return 0
 
 
+def _cmd_write(args) -> int:
+    from .writing import run_write
+
+    settings = get_settings()
+    with connection(settings) as conn:
+        rows = conn.execute(
+            """SELECT s.id FROM stories s
+               JOIN research_reports r ON r.story_id=s.id
+               WHERE s.status='verified'
+               AND NOT EXISTS (SELECT 1 FROM content_drafts d WHERE d.story_id=s.id)
+               ORDER BY s.discovered_at DESC LIMIT %s""",
+            (args.limit,),
+        ).fetchall()
+    results = []
+    for row in rows:
+        try:
+            with connection(settings) as conn:
+                results.append(run_write(conn, settings, row["id"]))
+        except Exception as exc:  # noqa: BLE001
+            results.append(
+                {"story_id": str(row["id"]), "error": f"{type(exc).__name__}: {exc}"[:200]}
+            )
+        print(json.dumps(results[-1], ensure_ascii=False))
+    print(json.dumps({"attempted": len(results)}))
+    return 0
+
+
 def _cmd_seed_sources(_args) -> int:
     from .default_sources import seed_sources
 
@@ -194,6 +221,10 @@ def build_parser() -> argparse.ArgumentParser:
     res = sub.add_parser("research", help="research the newest unprocessed stories")
     res.add_argument("--limit", type=int, default=3)
     res.set_defaults(func=_cmd_research)
+
+    wr = sub.add_parser("write", help="generate Bengali drafts for verified stories")
+    wr.add_argument("--limit", type=int, default=2)
+    wr.set_defaults(func=_cmd_write)
     return parser
 
 
