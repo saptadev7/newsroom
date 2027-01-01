@@ -62,28 +62,6 @@ def store_item(conn, source, item) -> bool:
         return False
 
     score, matches = score_story(title, summary)
-    if not passes_filter(score):
-        # Below the Hindu-watcher relevance threshold — archive silently so the
-        # expensive research stage never sees it.
-        cols = (
-            "canonical_url, url_hash, title, title_hash, fingerprint, "
-            "source_id, status, relevance_score, stance_matches"
-        )
-        placeholders = "%s, %s, %s, %s, %s, %s, 'archived', %s, %s"
-        conn.execute(
-            f"INSERT INTO stories ({cols}) VALUES ({placeholders})",
-            (
-                canon,
-                digest(canon),
-                title,
-                digest(normalize_title(title)),
-                fingerprint(canonical=canon, title=title),
-                source["id"],
-                score,
-                ",".join(matches),
-            ),
-        )
-        return False
 
     url_hash = digest(canon)
     if conn.execute("SELECT 1 FROM stories WHERE url_hash = %s", (url_hash,)).fetchone():
@@ -99,6 +77,29 @@ def store_item(conn, source, item) -> bool:
     # the database and can be promoted by hand rather than silently doubled.
     title_hash = digest(normalize_title(title))
     if conn.execute("SELECT 1 FROM stories WHERE title_hash = %s", (title_hash,)).fetchone():
+        return False
+
+    if not passes_filter(score):
+        # Below the Hindu-watcher relevance threshold — archive silently so the
+        # expensive research stage never sees it.
+        cols = (
+            "canonical_url, url_hash, title, title_hash, fingerprint, "
+            "source_id, status, relevance_score, stance_matches"
+        )
+        placeholders = "%s, %s, %s, %s, %s, %s, 'archived', %s, %s"
+        conn.execute(
+            f"INSERT INTO stories ({cols}) VALUES ({placeholders})",
+            (
+                canon,
+                url_hash,
+                title,
+                title_hash,
+                fp,
+                source["id"],
+                score,
+                ",".join(matches),
+            ),
+        )
         return False
 
     cols = (

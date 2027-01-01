@@ -36,6 +36,7 @@ STRONG_KEYWORDS: dict[str, int] = {
     "religious conversion": 5,
     "demographic change": 5,
     "hindutva": 5,
+    "hanuman": 5,
     # Bengali
     "রামমন্দির": 5,
     "আযোধ্যা": 5,
@@ -47,6 +48,8 @@ STRONG_KEYWORDS: dict[str, int] = {
     "সংখ্যালঘু": 5,
     "হিন্দুত্ব": 5,
     "মন্দিরে": 5,
+    "হানুমান": 5,
+    "মন্দির আক্রমণ": 5,
 }
 
 MEDIUM_KEYWORDS: dict[str, int] = {
@@ -69,8 +72,14 @@ MEDIUM_KEYWORDS: dict[str, int] = {
     "anti-hindu": 2,
     "hinduphobia": 2,
     "communal tension": 2,
+    "communal riot": 2,
+    "communal violence": 2,
     "beef": 2,
     "mosque dispute": 2,
+    "cow": 2,
+    "hanuman": 2,
+    "mob": 2,
+    "lynching": 2,
     # Bengali
     "মন্দির": 2,
     "হিন্দু": 2,
@@ -82,6 +91,7 @@ MEDIUM_KEYWORDS: dict[str, int] = {
     "কুম্ভ মেলা": 2,
     "সাটী": 2,
     "শাস্ত্র": 2,
+    "গোচ্ছু": 2,
 }
 
 MAX_WEIGHT = 8.0
