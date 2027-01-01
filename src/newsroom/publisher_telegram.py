@@ -18,6 +18,10 @@ class PublishError(RuntimeError):
     pass
 
 
+def _esc(s: str) -> str:
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _require_creds(settings: Settings) -> tuple[str, str]:
     token = (settings.telegram_bot_token or "").strip()
     chat_id = (settings.telegram_chat_id or "").strip()
@@ -28,7 +32,8 @@ def _require_creds(settings: Settings) -> tuple[str, str]:
 
 def run_publish(conn, settings: Settings, story_id: str) -> dict:
     row = conn.execute(
-        """SELECT s.id, s.status, d.id AS draft_id, d.headline,
+        """SELECT s.id, s.status, s.canonical_url,
+                  d.id AS draft_id, d.headline, d.dek, d.body_paragraphs,
                   g.id AS image_id, g.path
            FROM stories s
            JOIN content_drafts d ON d.story_id=s.id AND d.status='approved'
@@ -61,7 +66,12 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
 
     token, chat_id = _require_creds(settings)
 
-    caption = (row["headline"] or "")[:1000]
+    caption = (
+        f"<b>{_esc(row['headline'])}</b>\n\n"
+        f"{_esc(row['dek'] or '')}\n\n"
+        f"{_esc(' '.join(row['body_paragraphs'][:2]) if row['body_paragraphs'] else '')}\n\n"
+        f"📰 <a href=\"{_esc(row['canonical_url'] or '')}\">Source</a>"
+    )[:1024]
     files: dict[str, tuple[str, bytes, str] | tuple[str, str, str]] = {}
 
     # Attach the rendered PNG if we have a local file.
@@ -74,7 +84,7 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
     if files:
         r = httpx.post(
             f"https://api.telegram.org/bot{token}/sendPhoto",
-            data={"chat_id": chat_id, "caption": caption},
+            data={"chat_id": chat_id, "caption": caption, "parse_mode": "HTML"},
             files=files,
             timeout=60.0,
         )
@@ -82,7 +92,7 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
         # No local PNG on this machine: still publish the headline as text.
         r = httpx.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
-            data={"chat_id": chat_id, "text": caption},
+            data={"chat_id": chat_id, "text": caption, "parse_mode": "HTML"},
             timeout=60.0,
         )
     if r.status_code >= 400:
