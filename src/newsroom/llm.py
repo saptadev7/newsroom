@@ -29,6 +29,12 @@ class QuotaError(LLMError):
 
 TICK = chr(96)
 
+# A tick runs every 10 minutes, so no single LLM call may hold the worker for
+# long: a dead provider must cost seconds, and the whole provider chain must
+# give up inside the tick's own budget rather than across it.
+HTTP_TIMEOUT = httpx.Timeout(45.0, connect=10.0, write=10.0, pool=10.0)
+CHAIN_BUDGET_SECONDS = 150
+
 QUOTA_SIGNALS = (
     "quota",
     "rate limit",
@@ -70,7 +76,7 @@ def _gemini(settings: Settings, model: str, prompt: str, max_tokens: int) -> str
                 "temperature": 0.2,
             },
         },
-        timeout=180.0,
+        timeout=HTTP_TIMEOUT,
     )
     if r.status_code != 200:
         if _is_quota(r.status_code, r.text):
@@ -94,7 +100,7 @@ def _groq(settings: Settings, model: str, prompt: str, max_tokens: int) -> str:
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
         },
-        timeout=180.0,
+        timeout=HTTP_TIMEOUT,
     )
     if r.status_code != 200:
         if _is_quota(r.status_code, r.text):
@@ -122,11 +128,11 @@ def _openrouter(settings: Settings, model: str, prompt: str, max_tokens: int) ->
 
     r = httpx.post(
         url, headers=headers, json={**payload, "response_format": {"type": "json_object"}},
-        timeout=180.0,
+        timeout=HTTP_TIMEOUT,
     )
     # Some free models reject response_format; retry once without it.
     if r.status_code == 400 and "response_format" in r.text.lower():
-        r = httpx.post(url, headers=headers, json=payload, timeout=180.0)
+        r = httpx.post(url, headers=headers, json=payload, timeout=HTTP_TIMEOUT)
     if r.status_code != 200:
         if _is_quota(r.status_code, r.text):
             raise QuotaError(f"openrouter {model} {r.status_code}: {r.text[:200]}")
@@ -139,7 +145,7 @@ def _openrouter(settings: Settings, model: str, prompt: str, max_tokens: int) ->
     # retry once with a bigger budget so the visible answer can be produced.
     if not content and choice.get("finish_reason") == "length":
         payload["max_tokens"] = min(max(max_tokens * 4, 2000), 8000)
-        r = httpx.post(url, headers=headers, json=payload, timeout=180.0)
+        r = httpx.post(url, headers=headers, json=payload, timeout=HTTP_TIMEOUT)
         if r.status_code == 200:
             choice = (r.json().get("choices") or [{}])[0]
             content = ((choice.get("message") or {}).get("content") or "").strip()
@@ -213,7 +219,11 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
     errors: list[str] = []
     attempts = 0
     quota_hits = 0
+    deadline = datetime.datetime.now() + datetime.timedelta(seconds=CHAIN_BUDGET_SECONDS)
     for provider, model in chain:
+        if datetime.datetime.now() > deadline:
+            errors.append("chain budget exhausted")
+            break
         attempts += 1
         start = datetime.datetime.now()
         try:

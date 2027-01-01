@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     fetcher: Literal["blood", "playwright", "http"] = "http"
 
     agent_reach_daily_cap: int = 20
+    # Optional paid reader (https://agent-reach.ai). Empty key = feature off and
+    # research uses plain HTTP only.
+    agent_reach_api_key: str = ""
+    agent_reach_mcp_url: str = "https://agent-reach.ai/mcp/"
+    agent_reach_timeout_seconds: int = 90
 
     # A feed offers everything it has; the newsroom only takes the newest few.
     # Research costs model calls, and a free tier cannot absorb 150 stories.
@@ -61,9 +66,14 @@ class Settings(BaseSettings):
 
     worker_id: str = ""
     job_batch: int = 5
-    job_lease_seconds: int = 240  # below 10-min cron so dead workers recover next tick
+    # The tick runs every 2 hours, so a lease only has to outlive one run.
+    job_lease_seconds: int = 1800
     backoff_base_seconds: int = 60
     backoff_max_seconds: int = 3600
+    # A quota-exhausted job waits for the next tick's window, not for six hours:
+    # the schedule itself is the retry, and a parked job must stay claimable
+    # (status 'pending'), never fall out of the queue.
+    quota_park_seconds: int = 7200
 
     @field_validator("database_url")
     @classmethod

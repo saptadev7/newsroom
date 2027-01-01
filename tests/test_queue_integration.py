@@ -61,20 +61,6 @@ def _key() -> str:
     return f"test-{uuid.uuid4()}"
 
 
-# claim_jobs scans the whole queue, and a real deployment always has live jobs
-# in it. Pin the test job to the front of the ordering so the assertion is about
-# this job, never about whatever production happened to leave lying around.
-FIRST = -1_000_000
-
-
-def _pin_first(conn, key: str) -> None:
-    conn.execute(
-        """UPDATE jobs SET priority = %s, run_after = now() - interval '1 minute'
-           WHERE dedupe_key = %s""",
-        (FIRST, key),
-    )
-
-
 def test_enqueue_is_idempotent_on_dedupe_key(conn):
     key = _key()
     try:
@@ -91,9 +77,9 @@ def test_claim_is_exclusive_across_workers(conn, settings):
     conn.execute("DELETE FROM jobs WHERE dedupe_key = %s", (key,))
     try:
         enqueue(conn, "noop", dedupe_key=key)
-        _pin_first(conn, key)
-        first = claim_jobs(conn, "worker-a", 10)
-        second = claim_jobs(conn, "worker-b", 10)
+        # Only 'noop' jobs: a test must never lease real pipeline work.
+        first = claim_jobs(conn, "worker-a", 10, kinds=["noop"])
+        second = claim_jobs(conn, "worker-b", 10, kinds=["noop"])
         mine = [j for j in first if j["kind"] == "noop"]
         assert mine, "the queued job must be claimed"
         overlap = {j["id"] for j in first} & {j["id"] for j in second}
@@ -109,9 +95,10 @@ def test_retry_then_dead_letter(conn, settings):
         enqueue(conn, "noop", dedupe_key=key)
         row = conn.execute("SELECT id FROM jobs WHERE dedupe_key = %s", (key,)).fetchone()
         conn.execute("UPDATE jobs SET max_attempts = 2, run_after = now() WHERE id = %s", (row["id"],))
-        _pin_first(conn, key)
 
-        claimed = [j for j in claim_jobs(conn, "worker-retry", 50) if j["id"] == row["id"]]
+        claimed = [
+            j for j in claim_jobs(conn, "worker-retry", 50, kinds=["noop"]) if j["id"] == row["id"]
+        ]
         assert len(claimed) == 1
         state = fail_job(conn, claimed[0], "boom", settings)
         assert state == "retry"
@@ -126,7 +113,9 @@ def test_retry_then_dead_letter(conn, settings):
 
         # Make it due immediately so the second attempt can be claimed.
         conn.execute("UPDATE jobs SET run_after = now() WHERE id = %s", (row["id"],))
-        claimed = [j for j in claim_jobs(conn, "worker-retry", 50) if j["id"] == row["id"]]
+        claimed = [
+            j for j in claim_jobs(conn, "worker-retry", 50, kinds=["noop"]) if j["id"] == row["id"]
+        ]
         assert len(claimed) == 1
         assert fail_job(conn, claimed[0], "boom again", settings) == "dead"
 
@@ -143,8 +132,9 @@ def test_stale_lease_is_recovered(conn, settings):
     try:
         enqueue(conn, "noop", dedupe_key=key)
         row = conn.execute("SELECT id FROM jobs WHERE dedupe_key = %s", (key,)).fetchone()
-        _pin_first(conn, key)
-        claimed = [j for j in claim_jobs(conn, "worker-dies", 50) if j["id"] == row["id"]]
+        claimed = [
+            j for j in claim_jobs(conn, "worker-dies", 50, kinds=["noop"]) if j["id"] == row["id"]
+        ]
         assert claimed
         conn.execute(
             "UPDATE jobs SET locked_at = now() - interval '2 hours' WHERE id = %s", (row["id"],)
@@ -177,12 +167,14 @@ def test_requeue_stale_recovers_dead_worker(conn, settings):
     key = _key()
     try:
         enqueue(conn, "noop", dedupe_key=key)
-        # Simulate a worker that claimed the job then died.
+        # Simulate a worker that claimed the job then died. "Stale" is relative
+        # to the configured lease, so the test derives the age from it instead
+        # of hardcoding a window that a config change can invalidate.
         conn.execute(
             """UPDATE jobs SET status='running', locked_by='worker-dead',
-               locked_at = now() - interval '10 minutes', attempts=1, priority = %s
+               locked_at = now() - make_interval(secs => %s), attempts=1
                WHERE dedupe_key=%s""",
-            (FIRST, key),
+            (settings.job_lease_seconds + 60, key),
         )
         row = conn.execute("SELECT id,status FROM jobs WHERE dedupe_key=%s", (key,)).fetchone()
         assert row["status"] == "running"
@@ -192,7 +184,9 @@ def test_requeue_stale_recovers_dead_worker(conn, settings):
         assert row2["status"] == "pending"
         assert row2["locked_by"] is None
         # can be claimed again
-        claimed2 = [j for j in claim_jobs(conn, "worker-b", 50) if str(j["id"]) == str(row["id"])]
+        claimed2 = [
+            j for j in claim_jobs(conn, "worker-b", 50, kinds=["noop"]) if str(j["id"]) == str(row["id"])
+        ]
         assert len(claimed2) == 1
     finally:
         conn.execute("DELETE FROM jobs WHERE dedupe_key = %s", (key,))

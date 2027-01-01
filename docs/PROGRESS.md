@@ -102,3 +102,29 @@ Known gap: Google News links are news.google.com redirect stubs (removed from de
 Phase 2: discovery (RSS/Atom, Google News RSS, GDELT) behind the same tick, with
 duplicate detection (exact URL, title hash, and the candidate score in
 normalize.py). Gate: 3 sources configured, 1 real story, duplicates merged.
+
+## Operating schedule (changed 2027-01-01)
+
+- The tick is a Windows scheduled task, `NewsroomTickDaytime`: every 2 hours
+  between 09:00 and 23:00, nothing overnight (00:00-09:00 skipped).
+- A tick claims at most 12 jobs, so one run is about one story's worth of work.
+- LLM HTTP timeout is 45s with a 150s budget for the whole provider chain: a
+  dead provider costs seconds, never a tick.
+- Quota-parked jobs return to `pending` with `QUOTA_PARK_SECONDS` (2h) of delay.
+  They are never written as `queued`; `claim_jobs` only reads `pending`.
+- Database connections autocommit. Holding a transaction open across a model
+  call is what Neon kills with `idle_in_transaction_session_timeout`.
+
+## Agent Reach (optional reader, off by default)
+
+`src/newsroom/agent_reach.py` reads a page as Markdown through
+https://agent-reach.ai when plain HTTP is blocked (403) or returns a stub under
+400 characters. `fetch_article` tries HTTP first, then this.
+
+- Off unless `AGENT_REACH_API_KEY` is set. `.env.example` documents the fields.
+- Hard cap `AGENT_REACH_DAILY_CAP` (20, the provider's free daily allowance);
+  every call is a row in `agent_reach_usage` (migration 0003) so spend is
+  auditable and the cap is enforceable from the database.
+- `uv run python scripts/check_agent_reach.py` verifies a key with the free
+  account read before any paid call.
+- Not used for discovery: it is a reader and social search, not a news wire.

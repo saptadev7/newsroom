@@ -84,19 +84,41 @@ def extract_text(html: str) -> str:
     return '\n'.join(parts)[:MAX_CHARS]
 
 
-def fetch_article(url: str) -> tuple[str, str]:
-    """Return (final publisher url, article text). Resolves Google News stubs."""
-    r = httpx.get(
-        url,
-        follow_redirects=True,
-        timeout=40.0,
-        headers={'User-Agent': UA, 'Accept-Language': 'en,bn;q=0.9'},
-    )
-    r.raise_for_status()
-    final = str(r.url)
-    if 'news.google.com' in final:
-        raise RuntimeError('google news link did not resolve to a publisher')
-    return final, extract_text(r.text)
+def fetch_article(url: str, settings: Settings | None = None, conn=None) -> tuple[str, str]:
+    """Return (final publisher url, article text). Resolves Google News stubs.
+
+    Plain HTTP comes first because it is free. When a publisher blocks the
+    request or answers with an empty shell, the optional Agent Reach reader is
+    asked for clean Markdown, subject to its own daily cap.
+    """
+    final = url
+    text = ""
+    failure: Exception | None = None
+    try:
+        r = httpx.get(
+            url,
+            follow_redirects=True,
+            timeout=40.0,
+            headers={'User-Agent': UA, 'Accept-Language': 'en,bn;q=0.9'},
+        )
+        r.raise_for_status()
+        final = str(r.url)
+        if 'news.google.com' in final:
+            raise RuntimeError('google news link did not resolve to a publisher')
+        text = extract_text(r.text)
+    except (httpx.HTTPError, RuntimeError) as exc:
+        failure = exc
+
+    if settings is not None and len(text) < 400:
+        from .agent_reach import read_url
+
+        fallback = read_url(conn, settings, url)
+        if fallback and len(fallback) > len(text):
+            return final, fallback
+
+    if failure is not None and not text:
+        raise failure
+    return final, text
 
 
 def _as_list(value) -> list:
@@ -113,7 +135,7 @@ def run_research(conn, settings: Settings, story_id) -> dict:
 
     conn.execute("UPDATE stories SET status = 'researching' WHERE id = %s", (story_id,))
 
-    final_url, text = fetch_article(story['canonical_url'])
+    final_url, text = fetch_article(story['canonical_url'], settings, conn)
     if len(text) < 400:
         raise RuntimeError(f'article text too short ({len(text)} chars) to research')
 

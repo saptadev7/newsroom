@@ -19,25 +19,49 @@ MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "db" / "migrations"
 
 
 @contextmanager
-def connection(settings: Settings | None = None) -> Iterator[psycopg.Connection]:
-    """A transaction-scoped connection. Commits on clean exit, rolls back on error."""
+def connection(
+    settings: Settings | None = None, *, autocommit: bool = True
+) -> Iterator[psycopg.Connection]:
+    """A connection that commits each statement unless told otherwise.
+
+    Autocommit is the default on purpose. A pipeline stage runs an HTTP fetch
+    and a model call that can take minutes, and holding a transaction open
+    across that wait is exactly what a serverless Postgres (Neon) kills with
+    `idle_in_transaction_session_timeout`. Progress is recorded as row statuses,
+    so every write here is safe to apply on its own; nothing needs a long
+    transaction. Pass `autocommit=False` for work that must be all-or-nothing.
+    """
     settings = settings or get_settings()
-    conn = psycopg.connect(settings.require_database(), row_factory=dict_row, connect_timeout=20)
+    conn = psycopg.connect(
+        settings.require_database(),
+        row_factory=dict_row,
+        connect_timeout=20,
+        autocommit=autocommit,
+    )
     try:
         yield conn
-        conn.commit()
+        if not conn.autocommit:
+            conn.commit()
     except Exception:
-        conn.rollback()
+        if not conn.autocommit and not conn.closed and not conn.broken:
+            try:
+                conn.rollback()
+            except psycopg.Error:
+                pass
         raise
     finally:
-        conn.close()
+        try:
+            conn.close()
+        except psycopg.Error:
+            pass
 
 
 def migrate(settings: Settings | None = None) -> list[str]:
     """Apply every unapplied .sql file in db/migrations, in filename order."""
     settings = settings or get_settings()
     applied: list[str] = []
-    with connection(settings) as conn:
+    # A migration is the one thing here that must be all-or-nothing.
+    with connection(settings, autocommit=False) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -68,10 +92,18 @@ def heartbeat(conn: psycopg.Connection, worker: str, note: str = "") -> None:
     )
 
 
-def claim_jobs(conn: psycopg.Connection, worker: str, limit: int) -> list[dict]:
-    """Atomically lease up to `limit` due jobs. Safe with many workers at once."""
+def claim_jobs(
+    conn: psycopg.Connection, worker: str, limit: int, kinds: list[str] | None = None
+) -> list[dict]:
+    """Atomically lease up to `limit` due jobs. Safe with many workers at once.
+
+    `kinds` narrows the claim to specific job kinds; the integration tests use it
+    so a test run can never lease real pipeline work out from under a tick.
+    """
+    kind_filter = "AND kind = ANY(%s)" if kinds else ""
+    params: tuple = (worker, kinds, limit) if kinds else (worker, limit)
     rows = conn.execute(
-        """
+        f"""
         UPDATE jobs SET
             status = 'running',
             locked_by = %s,
@@ -80,14 +112,14 @@ def claim_jobs(conn: psycopg.Connection, worker: str, limit: int) -> list[dict]:
             updated_at = now()
         WHERE id IN (
             SELECT id FROM jobs
-            WHERE status = 'pending' AND run_after <= now()
+            WHERE status = 'pending' AND run_after <= now() {kind_filter}
             ORDER BY priority, run_after
             LIMIT %s
             FOR UPDATE SKIP LOCKED
         )
         RETURNING id, kind, payload, attempts, max_attempts
         """,
-        (worker, limit),
+        params,
     )
     return list(rows)
 

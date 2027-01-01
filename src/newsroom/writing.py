@@ -147,6 +147,7 @@ def run_review(conn, settings: Settings, draft_id) -> dict:
         "verify",
         REVIEW_PROMPT.format(
             confirmed=_j(row["confirmed_facts"]),
+            official=_j(row["official_statements"]),
             unverified=_j(row["unverified"]),
             allegations=_j(row["allegations"]),
             headline=row["headline"],
