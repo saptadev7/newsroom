@@ -23,3 +23,6 @@ apps/web/.open-next/
 
 # local artifacts
 out/
+
+# tick logs (machine-local audit trail)
+logs/

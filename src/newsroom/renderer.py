@@ -151,6 +151,7 @@ def render_html_to_png(html: str, out: Path) -> Path:
         html_path.write_text(html, encoding="utf-8")
         cmd = [
             browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+            "--no-sandbox", "--disable-dev-shm-usage",
             f"--screenshot={out}", f"--window-size={W},{H}",
             "--force-device-scale-factor=1",
             html_path.as_uri(),
