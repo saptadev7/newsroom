@@ -1,0 +1,145 @@
+"""Relevance scoring for the Hindu watcher filter.
+
+Pure, deterministic, quota-free. Runs on every discovered story before any
+LLM call so the expensive stages only see stories that matter to the frame.
+
+Scoring:
+  strong keywords (weight 5 each): ram mandir, ayodhya, cow protection, love
+    jihad, ghar wapsi, religious conversion, demographic change, hindutva
+  medium keywords (weight 2 each): hindu, temple, mandir, diwali, holi,
+    navratri, kumbh mela, sanskrit, vedic, brahmin, sadhvi, kar seva,
+    pilgrimage, vhp, rss, anti-hindu, hinduphobia, communal tension, beef,
+    mosque dispute
+
+score = min(1.0, total_weight / 8)
+Hard requirement: at least one strong keyword must match.
+Threshold: 0.6  (one strong keyword alone = 5/8 = 0.625 passes)
+
+All matching is case-insensitive, NFC-normalised, script-agnostic (English
+and Bengali keywords both work).
+"""
+
+from __future__ import annotations
+
+import unicodedata
+
+STRONG_KEYWORDS: dict[str, int] = {
+    # English
+    "ram mandir": 5,
+    "ayodhya": 5,
+    "cow protection": 5,
+    "gau raksha": 5,
+    "cow slaughter": 5,
+    "beef ban": 5,
+    "love jihad": 5,
+    "ghar wapsi": 5,
+    "religious conversion": 5,
+    "demographic change": 5,
+    "hindutva": 5,
+    # Bengali
+    "রামমন্দির": 5,
+    "আযোধ্যা": 5,
+    "গোহত্যা": 5,
+    "গরুরক্ষা": 5,
+    "ধর্মান্তর": 5,
+    "গৃহwapasi": 5,
+    "প্রেম জihad": 5,
+    "সংখ্যালঘু": 5,
+    "হিন্দুত্ব": 5,
+    "মন্দিরে": 5,
+}
+
+MEDIUM_KEYWORDS: dict[str, int] = {
+    # English
+    "hindu": 2,
+    "temple": 2,
+    "mandir": 2,
+    "diwali": 2,
+    "holi": 2,
+    "navratri": 2,
+    "kumbh mela": 2,
+    "sanskrit": 2,
+    "vedic": 2,
+    "brahmin": 2,
+    "sadhvi": 2,
+    "kar seva": 2,
+    "pilgrimage": 2,
+    "vhp": 2,
+    "rss": 2,
+    "anti-hindu": 2,
+    "hinduphobia": 2,
+    "communal tension": 2,
+    "beef": 2,
+    "mosque dispute": 2,
+    # Bengali
+    "মন্দির": 2,
+    "হিন্দু": 2,
+    "সনাতন": 2,
+    "ভগবান": 2,
+    "দiwali": 2,
+    "হোলী": 2,
+    "নবরাত্রি": 2,
+    "কুম্ভ মেলা": 2,
+    "সাটী": 2,
+    "শাস্ত্র": 2,
+}
+
+MAX_WEIGHT = 8.0
+THRESHOLD = 0.6
+MAX_MATCHES = 20
+
+
+def _norm(text: str) -> str:
+    return unicodedata.normalize("NFC", text or "").lower()
+
+
+def _count_keyword(text: str, keyword: str) -> int:
+    return text.count(keyword)
+
+
+def score_relevance(text: str) -> tuple[float, list[str]]:
+    """Return (score, matched_keywords) for a story's text.
+
+    score is in [0, 1]. matched_keywords lists each keyword found at least once.
+    A strong keyword match is required for any non-zero result.
+    """
+    t = _norm(text)
+    matches: list[str] = []
+    total = 0
+
+    seen_strong = set()
+    for kw in STRONG_KEYWORDS:
+        if kw in t:
+            seen_strong.add(kw)
+            matches.append(kw)
+            total += STRONG_KEYWORDS[kw]
+
+    seen_medium = set()
+    for kw in MEDIUM_KEYWORDS:
+        if kw in t:
+            seen_medium.add(kw)
+            matches.append(kw)
+            total += MEDIUM_KEYWORDS[kw]
+
+    score = min(1.0, total / MAX_WEIGHT)
+
+    # Hard requirement: at least one strong keyword must be present.
+    if not seen_strong:
+        return 0.0, []
+
+    return score, matches[:MAX_MATCHES]
+
+
+def passes_filter(score: float) -> bool:
+    return score >= THRESHOLD
+
+
+def format_matches(matches: list[str]) -> str:
+    return ", ".join(matches)
+
+
+def score_story(title: str, summary: str | None = None) -> tuple[float, list[str]]:
+    """Score a story from its title and optional summary."""
+    parts = [title or "", summary or ""]
+    combined = "\n".join(parts)
+    return score_relevance(combined)

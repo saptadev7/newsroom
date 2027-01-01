@@ -45,7 +45,7 @@ def _source(conn, marker: str) -> dict:
 
 def test_same_url_is_stored_once(conn):
     source = _source(conn, uuid.uuid4().hex)
-    item = {"url": f"https://a.example/{uuid.uuid4().hex}", "title": "Story one"}
+    item = {"url": f"https://a.example/{uuid.uuid4().hex}", "title": "Story one Ram Mandir"}
     try:
         assert store_item(conn, source, item) is True
         assert store_item(conn, source, item) is False
@@ -62,8 +62,8 @@ def test_same_url_is_stored_once(conn):
 def test_tracking_parameters_do_not_create_a_second_story(conn):
     source = _source(conn, uuid.uuid4().hex)
     base = f"https://b.example/{uuid.uuid4().hex}"
-    first = {"url": base, "title": "Same headline"}
-    second = {"url": base + "?utm_source=twitter", "title": "Same headline"}
+    first = {"url": base, "title": "Same headline Ram Mandir"}
+    second = {"url": base + "?utm_source=twitter", "title": "Same headline Ram Mandir"}
     try:
         assert store_item(conn, source, first) is True
         assert store_item(conn, source, second) is False
@@ -75,7 +75,7 @@ def test_tracking_parameters_do_not_create_a_second_story(conn):
 def test_same_headline_different_url_is_a_duplicate(conn):
     source = _source(conn, uuid.uuid4().hex)
     token = uuid.uuid4().hex
-    title = "Identical headline " + token
+    title = "Identical headline Ram Mandir " + token
     a = {"url": f"https://c.example/{token}/a", "title": title}
     b = {"url": f"https://c.example/{token}/b", "title": title}
     try:

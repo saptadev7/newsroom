@@ -6,6 +6,7 @@ from .db import enqueue
 from .discovery_feed import parse_feed
 from .fetchers import make_fetcher
 from .normalize import canonical_url, digest, fingerprint, normalize_title
+from .stance import passes_filter, score_story
 
 
 def due_sources(conn, force: bool = False):
@@ -56,7 +57,32 @@ def store_item(conn, source, item) -> bool:
     """Insert a story unless its identity is already known. True if new."""
     canon = canonical_url(item.get("url") or "")
     title = (item.get("title") or "").strip()
+    summary = (item.get("summary") or item.get("description") or "").strip()
     if not canon or not title:
+        return False
+
+    score, matches = score_story(title, summary)
+    if not passes_filter(score):
+        # Below the Hindu-watcher relevance threshold — archive silently so the
+        # expensive research stage never sees it.
+        cols = (
+            "canonical_url, url_hash, title, title_hash, fingerprint, "
+            "source_id, status, relevance_score, stance_matches"
+        )
+        placeholders = "%s, %s, %s, %s, %s, %s, 'archived', %s, %s"
+        conn.execute(
+            f"INSERT INTO stories ({cols}) VALUES ({placeholders})",
+            (
+                canon,
+                digest(canon),
+                title,
+                digest(normalize_title(title)),
+                fingerprint(canonical=canon, title=title),
+                source["id"],
+                score,
+                ",".join(matches),
+            ),
+        )
         return False
 
     url_hash = digest(canon)
@@ -75,10 +101,23 @@ def store_item(conn, source, item) -> bool:
     if conn.execute("SELECT 1 FROM stories WHERE title_hash = %s", (title_hash,)).fetchone():
         return False
 
+    cols = (
+        "canonical_url, url_hash, title, title_hash, fingerprint, "
+        "source_id, status, relevance_score, stance_matches"
+    )
+    placeholders = "%s, %s, %s, %s, %s, %s, 'discovered', %s, %s"
     story = conn.execute(
-        "INSERT INTO stories (canonical_url, url_hash, title, title_hash, fingerprint, "
-        "source_id, status) VALUES (%s, %s, %s, %s, %s, %s, 'discovered') RETURNING id",
-        (canon, url_hash, title, title_hash, fp, source["id"]),
+        f"INSERT INTO stories ({cols}) VALUES ({placeholders}) RETURNING id",
+        (
+            canon,
+            url_hash,
+            title,
+            title_hash,
+            fp,
+            source["id"],
+            score,
+            ",".join(matches),
+        ),
     ).fetchone()
     # Discovery only queues research; the tick does the work.
     enqueue(

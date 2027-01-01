@@ -1,16 +1,22 @@
-"""Default sources.
+"""Default sources seeded on first run.
 
-Google News RSS was removed deliberately: its article links are
-news.google.com redirect stubs that answer 429 under any real crawl rate, so
-research could not reach a publisher. Direct feeds give a real canonical URL,
-which the editorial rules require.
+Hindu watcher frame: direct RSS feeds only (no Google News stubs), prioritising
+outlets whose editorial line already aligns. Bengali sources included because the
+newsroom's published language is Bengali.
 """
 
 DEFAULT_SOURCES = [
-    {'name': 'BBC World', 'url': 'https://feeds.bbci.co.uk/news/rss.xml', 'kind': 'rss'},
-    {'name': 'BBC South Asia', 'url': 'https://feeds.bbci.co.uk/news/world/asia/rss.xml', 'kind': 'rss'},
-    {'name': 'Indian Express India', 'url': 'https://indianexpress.com/section/india/feed/', 'kind': 'rss'},
-    {'name': 'Al Jazeera', 'url': 'https://www.aljazeera.com/xml/rss/all.xml', 'kind': 'rss'},
+    {'name': 'Organiser', 'url': 'https://organiser.org/feed/', 'kind': 'rss', 'language': 'en'},
+    {'name': 'OpIndia', 'url': 'https://www.opindia.com/feed/', 'kind': 'rss', 'language': 'en'},
+    {'name': 'HinduPost', 'url': 'https://hindupost.in/feed/', 'kind': 'rss', 'language': 'en'},
+    {'name': 'PGurus', 'url': 'https://pgurus.com/feed', 'kind': 'rss', 'language': 'en'},
+    {'name': 'Republic World India', 'url': 'https://www.republicworld.com/rss/india.xml', 'kind': 'rss', 'language': 'en'},
+    {'name': 'News18 India', 'url': 'https://www.news18.com/rss/india.xml', 'kind': 'rss', 'language': 'en'},
+    {'name': 'Amar Ujala India', 'url': 'https://www.amarujala.com/rss/india-news.xml', 'kind': 'rss', 'language': 'en'},
+    {'name': 'Times of India', 'url': 'https://timesofindia.indiatimes.com/rssfeedstopstories.cms', 'kind': 'rss', 'language': 'en'},
+    {'name': 'Hindustan Times India', 'url': 'https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml', 'kind': 'rss', 'language': 'en'},
+    {'name': 'Sangbad Pratidin', 'url': 'https://www.sangbadpratidin.in/feed/', 'kind': 'rss', 'language': 'bn'},
+    {'name': 'Uttarbanga Sambad', 'url': 'https://www.uttarbangasambad.com/feed', 'kind': 'rss', 'language': 'bn'},
 ]
 
 
@@ -21,8 +27,8 @@ def seed_sources(conn) -> int:
         if row:
             continue
         conn.execute(
-            "INSERT INTO sources (name, url, kind, language) VALUES (%s, %s, %s, 'en')",
-            (s['name'], s['url'], s['kind']),
+            "INSERT INTO sources (name, url, kind, language) VALUES (%s, %s, %s, %s)",
+            (s['name'], s['url'], s['kind'], s['language']),
         )
         created += 1
     return created
