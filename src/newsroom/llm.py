@@ -85,6 +85,31 @@ def _groq(settings: Settings, model: str, prompt: str, max_tokens: int) -> str:
     return content
 
 
+def _openrouter(settings: Settings, model: str, prompt: str, max_tokens: int) -> str:
+    r = httpx.post(
+        "https://openrouter.ai/api/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {settings.openrouter_api_key}",
+            "HTTP-Referer": "https://github.com/saptadev7/newsroom",
+            "X-Title": "newsroom",
+        },
+        json={
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens,
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+        },
+        timeout=180.0,
+    )
+    if r.status_code != 200:
+        raise LLMError(f"openrouter {model} {r.status_code}: {r.text[:200]}")
+    content = r.json()["choices"][0]["message"].get("content") or ""
+    if not content.strip():
+        raise LLMError(f"openrouter {model}: empty content")
+    return content
+
+
 def _record(settings: Settings, agent: str, story_id: str | None, provider: str, model: str,
             tokens_in: int | None, tokens_out: int | None, latency_ms: int | None,
             error: str | None) -> None:
@@ -128,21 +153,25 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
     if task == "research":
         chain.append(("gemini", settings.model_research))
         chain.append(("groq", settings.model_second_opinion))
+        chain.append(("openrouter", settings.model_openrouter_research))
     elif task == "verify":
         chain.append(("groq", settings.model_second_opinion))
         chain.append(("gemini", settings.model_research))
+        chain.append(("openrouter", settings.model_openrouter_verify))
     else:
         chain.append(("gemini", settings.model_classify))
+        chain.append(("openrouter", settings.model_openrouter_classify))
 
     errors: list[str] = []
     for provider, model in chain:
         start = datetime.datetime.now()
         try:
-            raw = (
-                _gemini(settings, model, prompt, max_tokens)
-                if provider == "gemini"
-                else _groq(settings, model, prompt, max_tokens)
-            )
+            if provider == "gemini":
+                raw = _gemini(settings, model, prompt, max_tokens)
+            elif provider == "groq":
+                raw = _groq(settings, model, prompt, max_tokens)
+            else:  # openrouter
+                raw = _openrouter(settings, model, prompt, max_tokens)
             parsed = json.loads(_clean(raw))
             latency_ms = int((datetime.datetime.now() - start).total_seconds() * 1000)
             _record(settings, task, story_id, provider, model, None, None, latency_ms, None)

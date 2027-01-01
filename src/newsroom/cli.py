@@ -214,6 +214,7 @@ def _cmd_tick(args) -> int:
                     ))
                     continue
                 failed += 1
+                conn.rollback()  # handler aborted txn; reset before recording failure
                 state = fail_job(conn, job, f"{type(exc).__name__}: {exc}", settings)
                 print(
                     json.dumps(

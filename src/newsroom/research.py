@@ -126,6 +126,10 @@ def run_research(conn, settings: Settings, story_id) -> dict:
         '''
         INSERT INTO research_sources (story_id, url, canonical_url, title, publisher, kind)
         VALUES (%s, %s, %s, %s, %s, 'news')
+        ON CONFLICT (story_id, canonical_url) DO UPDATE SET
+            url = EXCLUDED.url,
+            title = EXCLUDED.title,
+            publisher = EXCLUDED.publisher
         RETURNING id
         ''',
         (story_id, final_url, canonical_url(final_url), story['title'],

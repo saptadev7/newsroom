@@ -34,6 +34,14 @@ def _schema():
     migrate()
 
 
+@pytest.fixture(autouse=True)
+def _cleanup_test_jobs(conn):
+    """Remove leftover test jobs from previous failed runs so each test is isolated."""
+    conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'test-%'")
+    conn.execute("DELETE FROM heartbeat WHERE worker LIKE 'worker-%'")
+    yield
+
+
 @pytest.fixture
 def settings() -> Settings:
     return get_settings()
@@ -66,6 +74,7 @@ def test_enqueue_is_idempotent_on_dedupe_key(conn):
 
 def test_claim_is_exclusive_across_workers(conn, settings):
     key = _key()
+    conn.execute("DELETE FROM jobs WHERE dedupe_key = %s", (key,))
     try:
         enqueue(conn, "noop", dedupe_key=key)
         first = claim_jobs(conn, "worker-a", 10)
@@ -80,6 +89,7 @@ def test_claim_is_exclusive_across_workers(conn, settings):
 
 def test_retry_then_dead_letter(conn, settings):
     key = _key()
+    conn.execute("DELETE FROM jobs WHERE dedupe_key = %s", (key,))
     try:
         enqueue(conn, "noop", dedupe_key=key)
         row = conn.execute("SELECT id FROM jobs WHERE dedupe_key = %s", (key,)).fetchone()
@@ -113,6 +123,7 @@ def test_retry_then_dead_letter(conn, settings):
 def test_stale_lease_is_recovered(conn, settings):
     """A runner that dies mid-job must not strand the work."""
     key = _key()
+    conn.execute("DELETE FROM jobs WHERE dedupe_key = %s", (key,))
     try:
         enqueue(conn, "noop", dedupe_key=key)
         row = conn.execute("SELECT id FROM jobs WHERE dedupe_key = %s", (key,)).fetchone()

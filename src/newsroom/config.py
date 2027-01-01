@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     model_research: str = "gemini-flash-latest"
     model_classify: str = "gemini-flash-lite-latest"
     model_second_opinion: str = "openai/gpt-oss-120b"
+    model_openrouter_research: str = "deepseek/deepseek-chat-v3-0324:free"
+    model_openrouter_verify: str = "meta-llama/llama-3.1-8b-instruct:free"
+    model_openrouter_classify: str = "meta-llama/llama-3.1-8b-instruct:free"
 
     # blood | playwright | http - see src/newsroom/fetchers.
     fetcher: Literal["blood", "playwright", "http"] = "http"
