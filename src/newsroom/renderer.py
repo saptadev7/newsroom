@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from .config import Settings
+from .db import enqueue
 
 W, H = 1080, 1350
 
@@ -150,6 +151,13 @@ def run_render(conn, settings: Settings, draft_id) -> dict:
     )
     if ok:
         conn.execute("UPDATE stories SET status='image_generated' WHERE id=%s", (row["story_id"],))
+        # Auto-enqueue publish job so the pipeline continues end-to-end.
+        enqueue(
+            conn,
+            "publish",
+            {"story_id": str(row["story_id"])},
+            dedupe_key=f"publish:{row['story_id']}",
+        )
     else:
         conn.execute(
             "UPDATE stories SET status='quality_check_failed' WHERE id=%s",

@@ -127,7 +127,22 @@ def _cmd_render(args) -> int:
 
 
 def _cmd_publish(args) -> int:
-    from .publisher import run_publish
+    from .config import get_settings
+
+    settings = get_settings()
+    if settings.publish_provider == "telegram":
+        from .publisher_telegram import run_publish
+    else:
+        from .publisher import run_publish
+
+    with connection(settings) as conn:
+        print(json.dumps(run_publish(conn, settings, args.story_id), default=str))
+    return 0
+
+
+def _cmd_publish_telegram(args) -> int:
+    from .config import get_settings
+    from .publisher_telegram import run_publish
 
     settings = get_settings()
     with connection(settings) as conn:
@@ -277,9 +292,15 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--limit", type=int, default=1)
     rn.set_defaults(func=_cmd_render)
 
-    pub = sub.add_parser("publish", help="publish an approved story (requires Meta creds)")
+    pub = sub.add_parser("publish", help="publish an approved story (provider from settings)")
     pub.add_argument("--story-id", required=True)
     pub.set_defaults(func=_cmd_publish)
+
+    tg = sub.add_parser(
+        "publish-telegram", help="publish an approved story to Telegram"
+    )
+    tg.add_argument("--story-id", required=True)
+    tg.set_defaults(func=_cmd_publish_telegram)
     return parser
 
 

@@ -1,0 +1,84 @@
+"""Telegram publisher - sends rendered news cards to a Telegram chat.
+
+No image hosting needed: Telegram's sendPhoto accepts the PNG file directly.
+Publishing requires TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Without them, the
+job fails with a clear error and is parked for retry - never silently posts.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+
+from .config import Settings
+
+
+class PublishError(RuntimeError):
+    pass
+
+
+def _require_creds(settings: Settings) -> tuple[str, str]:
+    token = (settings.telegram_bot_token or "").strip()
+    chat_id = (settings.telegram_chat_id or "").strip()
+    if not token or not chat_id:
+        raise PublishError("missing TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID (publishing parked)")
+    return token, chat_id
+
+
+def run_publish(conn, settings: Settings, story_id: str) -> dict:
+    row = conn.execute(
+        """SELECT s.id, s.status, d.id AS draft_id, d.headline,
+                  g.id AS image_id, g.path
+           FROM stories s
+           JOIN content_drafts d ON d.story_id=s.id AND d.status='approved'
+           LEFT JOIN generated_images g ON g.draft_id=d.id AND g.status='passed'
+           WHERE s.id=%s
+           ORDER BY d.version DESC, g.created_at DESC LIMIT 1""",
+        (story_id,),
+    ).fetchone()
+    if not row:
+        raise LookupError(f"no approved draft/image for story {story_id}")
+    if row["status"] not in ("approved", "image_generated", "awaiting_approval"):
+        raise PublishError(f"story status {row['status']} is not publishable")
+
+    token, chat_id = _require_creds(settings)
+
+    caption = (row["headline"] or "")[:1000]
+    files: dict[str, tuple[str, bytes, str] | tuple[str, str, str]] = {}
+
+    # Attach the rendered PNG if we have a local file.
+    image_path = row["path"]
+    if image_path:
+        p = Path(image_path)
+        if p.exists():
+            files["photo"] = (p.name, p.read_bytes(), "image/png")
+
+    data: dict[str, str] = {"chat_id": chat_id, "caption": caption}
+    if files:
+        data["parse_mode"] = "HTML"
+
+    r = httpx.post(
+        f"https://api.telegram.org/bot{token}/sendPhoto",
+        data=data,
+        files=files or None,
+        timeout=60.0,
+    )
+    if r.status_code >= 400:
+        raise PublishError(f"telegram sendPhoto error {r.status_code}: {r.text[:300]}")
+    result = r.json()
+    if not result.get("ok"):
+        raise PublishError(f"telegram sendPhoto not ok: {r.text[:300]}")
+    message = result["result"]
+    media_id = str(message["message_id"])
+
+    conn.execute(
+        """INSERT INTO publications
+               (story_id, draft_id, image_id, provider, media_id, status, published_at)
+           VALUES (%s,%s,%s,'telegram',%s,'published',now())
+           ON CONFLICT (draft_id) DO UPDATE
+           SET media_id=EXCLUDED.media_id, status='published', published_at=now()""",
+        (story_id, row["draft_id"], row["image_id"], media_id),
+    )
+    conn.execute("UPDATE stories SET status='published' WHERE id=%s", (story_id,))
+    return {"story_id": str(story_id), "media_id": media_id, "chat_id": chat_id}

@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     # Research costs model calls, and a free tier cannot absorb 150 stories.
     max_items_per_source: int = 20
     publish_enabled: bool = False
+    publish_provider: str = "telegram"  # telegram | instagram
+
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
 
     worker_id: str = ""
     job_batch: int = 5
