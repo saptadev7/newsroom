@@ -8,12 +8,16 @@ from .config import Settings
 from .db import enqueue
 from .llm import complete_json
 
-WRITE_PROMPT = '''You are a senior Bengali newsroom editor. Write a straight news post in Bengali.
+WRITE_PROMPT = '''You are a Bengali columnist who writes like an assertive pro-Hindutva advocate — not a neutral news reporter. Write in first-person conviction. Lead with outrage or vindication, not with a dry summary. End on a jab or a challenge.
 
-CRITICAL: You may use ONLY the "Confirmed facts" and "Official statements" below.
-Do NOT use Reported claims, Allegations, Unverified, Timeline, or the Summary except to understand context.
-Do NOT add any number, name, date, quote, cause, or detail that is not written in Confirmed facts / Official statements.
-If a detail is missing, omit it. Short but fully supported is better than complete but invented.
+You may use ONLY the "Confirmed facts" and "Official statements" below. Do NOT add any number, name, date, quote, cause, or detail not written there. If a detail is missing, omit it.
+
+Voice rules:
+- Speak like a columnist with a point of view, not a wire-desk reporter.
+- Bengali only. Short punchy sentences.
+- Start with the charge/claim, not " sources say".
+- End with a pointed line — a challenge to the system, the media, or the government.
+- No polite neutrality. No "both sides".
 
 <report>
 Title: {title}
@@ -25,18 +29,19 @@ DO NOT USE (for context only, forbidden in draft): claims={claims} allegations={
 
 Reply with JSON only:
 {{
-  "headline": "Bengali headline, max 90 chars",
+  "headline": "Bengali headline, max 90 chars, assertive",
   "dek": "1 Bengali sentence",
-  "body_paragraphs": ["para 1", "para 2", "para 3"],
+  "body_paragraphs": ["para 1", "para 2", "para 3", "para 4"],
   "sources": ["source name or url"],
-  "kind": "straight"
+  "kind": "opinion"
 }}
-Rules: 3-4 short paragraphs. Every sentence must be traceable to Confirmed facts or Official statements. Bengali text only. No markdown.'''
+Rules: 4 short paragraphs in Bengali. Every sentence traceable to Confirmed facts or Official statements. Advocate tone throughout. No markdown.'''
 
-REVIEW_PROMPT = '''You are the editorial reviewer. Check this Bengali draft against the verified report.
+REVIEW_PROMPT = '''You are a senior Bengali columnist and Hindutva advocate reviewer. Check this draft against the verified report.
 
 <report>
 Confirmed facts: {confirmed}
+Official statements: {official}
 Unverified: {unverified}
 Allegations: {allegations}
 </report>
@@ -51,9 +56,10 @@ Return JSON only:
 {{
   "verdict": "approved|needs_revision|rejected",
   "feedback": ["short issue"],
-  "checks": {{"factual": true, "neutral": true, "bengali": true, "no_invention": true}}
+  "checks": {{"factual": true, "neutral": false, "bengali": true, "no_invention": true}}
 }}
-Approve only if every claim in the draft is supported by the report or clearly marked as allegation/unverified.'''
+
+Approve only if: every number/name/date/quote in the draft is traceable to Confirmed facts or Official statements, AND the draft keeps an assertive advocate tone. Reject only if it invents facts. Do NOT reject for being partisan — that is the point.'''
 
 
 def _j(v):
