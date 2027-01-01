@@ -1,14 +1,19 @@
 name: tick
 
+# The newsroom's only production runner. Windows has a backup task; both point
+# at the same database and FOR UPDATE SKIP LOCKED makes overlapping runs safe.
+#
+# 09:00-23:00 IST, every 2 hours = 03:30-17:30 UTC on even hours.
+# GitHub cron is best-effort: a late run is harmless because a tick only claims
+# jobs whose run_after has already passed.
+
 on:
   schedule:
-    # Every 10 minutes. GitHub cron is best-effort; late runs are harmless
-    # because a run only claims jobs whose run_after has passed.
-    - cron: "*/10 * * * *"
+    - cron: "30 3-17/2 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: tick
+  group: newsroom-tick
   cancel-in-progress: false
 
 permissions:
@@ -17,18 +22,33 @@ permissions:
 jobs:
   tick:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      PUBLISH_ENABLED: ${{ secrets.PUBLISH_ENABLED }}
+      PUBLISH_PROVIDER: telegram
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      MODEL_RESEARCH: gemini-flash-lite-latest
+      MODEL_WRITING: gemini-flash-lite-latest
+      MODEL_CLASSIFY: gemini-flash-lite-latest
+      FETCHER: http
     steps:
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+
+      - name: Install Chromium (card renderer)
+        run: |
+          sudo apt-get update -qq
+          wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get install -y -qq /tmp/chrome.deb
+          google-chrome --version
 
       - name: Install
         run: uv sync --frozen
@@ -37,4 +57,13 @@ jobs:
         run: uv run newsroom migrate
 
       - name: Tick
-        run: uv run newsroom tick --limit 10 -v
+        run: uv run newsroom tick --limit 12 --note gh-actions -v
+
+      - name: Upload tick log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tick-log-${{ github.run_id }}
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
