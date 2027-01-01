@@ -38,7 +38,10 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
         (story_id,),
     ).fetchone()
     if not row:
-        raise LookupError(f"no approved draft/image for story {story_id}")
+        exists = conn.execute("SELECT 1 AS x FROM stories WHERE id=%s", (story_id,)).fetchone()
+        if not exists:
+            return {"skipped": "story no longer exists", "story_id": str(story_id)}
+        raise PublishError(f"no approved draft/image for story {story_id}")
     if row["status"] not in ("approved", "image_generated", "awaiting_approval"):
         raise PublishError(f"story status {row['status']} is not publishable")
 
@@ -54,21 +57,25 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
         if p.exists():
             files["photo"] = (p.name, p.read_bytes(), "image/png")
 
-    data: dict[str, str] = {"chat_id": chat_id, "caption": caption}
     if files:
-        data["parse_mode"] = "HTML"
-
-    r = httpx.post(
-        f"https://api.telegram.org/bot{token}/sendPhoto",
-        data=data,
-        files=files or None,
-        timeout=60.0,
-    )
+        r = httpx.post(
+            f"https://api.telegram.org/bot{token}/sendPhoto",
+            data={"chat_id": chat_id, "caption": caption},
+            files=files,
+            timeout=60.0,
+        )
+    else:
+        # No local PNG on this machine: still publish the headline as text.
+        r = httpx.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            data={"chat_id": chat_id, "text": caption},
+            timeout=60.0,
+        )
     if r.status_code >= 400:
-        raise PublishError(f"telegram sendPhoto error {r.status_code}: {r.text[:300]}")
+        raise PublishError(f"telegram send error {r.status_code}: {r.text[:300]}")
     result = r.json()
     if not result.get("ok"):
-        raise PublishError(f"telegram sendPhoto not ok: {r.text[:300]}")
+        raise PublishError(f"telegram send not ok: {r.text[:300]}")
     message = result["result"]
     media_id = str(message["message_id"])
 

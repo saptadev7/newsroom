@@ -29,6 +29,23 @@ class QuotaError(LLMError):
 
 TICK = chr(96)
 
+QUOTA_SIGNALS = (
+    "quota",
+    "rate limit",
+    "rate-limit",
+    "rate-limited",
+    "too many requests",
+    "insufficient_quota",
+)
+
+
+def _is_quota(status: int, body: str) -> bool:
+    """True when a provider rejection means 'try later', not 'wrong request'."""
+    if status == 429:
+        return True
+    low = (body or "").lower()
+    return any(sig in low for sig in QUOTA_SIGNALS)
+
 
 def _clean(text: str) -> str:
     """Unwrap fences, then keep only the outermost JSON object if need be."""
@@ -56,6 +73,8 @@ def _gemini(settings: Settings, model: str, prompt: str, max_tokens: int) -> str
         timeout=180.0,
     )
     if r.status_code != 200:
+        if _is_quota(r.status_code, r.text):
+            raise QuotaError(f"gemini {model} {r.status_code}: {r.text[:200]}")
         raise LLMError(f"gemini {model} {r.status_code}: {r.text[:200]}")
     data = r.json()
     try:
@@ -78,6 +97,8 @@ def _groq(settings: Settings, model: str, prompt: str, max_tokens: int) -> str:
         timeout=180.0,
     )
     if r.status_code != 200:
+        if _is_quota(r.status_code, r.text):
+            raise QuotaError(f"groq {model} {r.status_code}: {r.text[:200]}")
         raise LLMError(f"groq {model} {r.status_code}: {r.text[:200]}")
     content = r.json()["choices"][0]["message"].get("content") or ""
     if not content.strip():
@@ -86,28 +107,52 @@ def _groq(settings: Settings, model: str, prompt: str, max_tokens: int) -> str:
 
 
 def _openrouter(settings: Settings, model: str, prompt: str, max_tokens: int) -> str:
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {settings.openrouter_api_key}",
+        "HTTP-Referer": "https://github.com/saptadev7/newsroom",
+        "X-Title": "newsroom",
+    }
+    payload: dict = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+        "temperature": 0.2,
+    }
+
     r = httpx.post(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {settings.openrouter_api_key}",
-            "HTTP-Referer": "https://github.com/saptadev7/newsroom",
-            "X-Title": "newsroom",
-        },
-        json={
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens,
-            "temperature": 0.2,
-            "response_format": {"type": "json_object"},
-        },
+        url, headers=headers, json={**payload, "response_format": {"type": "json_object"}},
         timeout=180.0,
     )
+    # Some free models reject response_format; retry once without it.
+    if r.status_code == 400 and "response_format" in r.text.lower():
+        r = httpx.post(url, headers=headers, json=payload, timeout=180.0)
     if r.status_code != 200:
+        if _is_quota(r.status_code, r.text):
+            raise QuotaError(f"openrouter {model} {r.status_code}: {r.text[:200]}")
         raise LLMError(f"openrouter {model} {r.status_code}: {r.text[:200]}")
-    content = r.json()["choices"][0]["message"].get("content") or ""
-    if not content.strip():
+
+    data = r.json()
+    choice = (data.get("choices") or [{}])[0]
+    content = ((choice.get("message") or {}).get("content") or "").strip()
+    # Free reasoning models spend tokens on hidden reasoning first; on length,
+    # retry once with a bigger budget so the visible answer can be produced.
+    if not content and choice.get("finish_reason") == "length":
+        payload["max_tokens"] = min(max(max_tokens * 4, 2000), 8000)
+        r = httpx.post(url, headers=headers, json=payload, timeout=180.0)
+        if r.status_code == 200:
+            choice = (r.json().get("choices") or [{}])[0]
+            content = ((choice.get("message") or {}).get("content") or "").strip()
+    if not content:
         raise LLMError(f"openrouter {model}: empty content")
     return content
+
+
+def _openrouter_chain(model_ids: str) -> list[str]:
+    """Split a comma/semicolon-separated model string, dedupe while preserving order."""
+    parts = [m.strip() for m in model_ids.replace(",", ";").split(";") if m.strip()]
+    seen: set[str] = set()
+    return [m for m in parts if not (m in seen or seen.add(m))]
 
 
 def _record(settings: Settings, agent: str, story_id: str | None, provider: str, model: str,
@@ -153,17 +198,23 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
     if task == "research":
         chain.append(("gemini", settings.model_research))
         chain.append(("groq", settings.model_second_opinion))
-        chain.append(("openrouter", settings.model_openrouter_research))
+        for model in _openrouter_chain(settings.model_openrouter_research):
+            chain.append(("openrouter", model))
     elif task == "verify":
         chain.append(("groq", settings.model_second_opinion))
         chain.append(("gemini", settings.model_research))
-        chain.append(("openrouter", settings.model_openrouter_verify))
+        for model in _openrouter_chain(settings.model_openrouter_verify):
+            chain.append(("openrouter", model))
     else:
         chain.append(("gemini", settings.model_classify))
-        chain.append(("openrouter", settings.model_openrouter_classify))
+        for model in _openrouter_chain(settings.model_openrouter_classify):
+            chain.append(("openrouter", model))
 
     errors: list[str] = []
+    attempts = 0
+    quota_hits = 0
     for provider, model in chain:
+        attempts += 1
         start = datetime.datetime.now()
         try:
             if provider == "gemini":
@@ -177,11 +228,16 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
             _record(settings, task, story_id, provider, model, None, None, latency_ms, None)
             return parsed
         except (LLMError, json.JSONDecodeError, httpx.HTTPError) as exc:
+            if isinstance(exc, QuotaError):
+                quota_hits += 1
             latency_ms = int((datetime.datetime.now() - start).total_seconds() * 1000)
             errors.append(f"{provider}:{type(exc).__name__}:{exc}"[:150])
             latency_ms_ = int((datetime.datetime.now() - start).total_seconds() * 1000)
             err_str = f"{type(exc).__name__}: {exc}"[:120]
             _record(settings, task, story_id, provider, model, None, None, latency_ms_, err_str)
 
+    # Every provider was merely rate-limited/quota-exhausted: park, do not burn attempts.
+    if attempts and quota_hits == attempts:
+        raise QuotaError("; ".join(errors))
     # All providers exhausted — raise so the caller can park the job.
     raise LLMError("; ".join(errors) or "no provider configured")

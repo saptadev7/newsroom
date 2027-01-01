@@ -31,10 +31,19 @@ class Settings(BaseSettings):
     model_writing: str = "gemini-flash-lite-latest"
     model_research: str = "gemini-flash-latest"
     model_classify: str = "gemini-flash-lite-latest"
-    model_second_opinion: str = "openai/gpt-oss-120b"
-    model_openrouter_research: str = "z-ai/glm-5.3:free"
-    model_openrouter_verify: str = "liquid/lfm-3-1.7b:free"
-    model_openrouter_classify: str = "liquid/lfm-3-1.7b:free"
+    model_second_opinion: str = "gemini-flash-lite-latest"
+    model_openrouter_research: str = (
+        "z-ai/glm-5.3:free;liquid/lfm-3-1.7b:free;nvidia/nemotron-3.5-super-vl:free;"
+        "~recursive/flint-latest:free;openrouter/free"
+    )
+    model_openrouter_verify: str = (
+        "liquid/lfm-3-1.7b:free;nvidia/nemotron-3.5-super-vl:free;"
+        "~recursive/flint-latest:free;openrouter/free;z-ai/glm-5.3:free"
+    )
+    model_openrouter_classify: str = (
+        "liquid/lfm-3-1.7b:free;nvidia/nemotron-3.5-super-vl:free;"
+        "~recursive/flint-latest:free;openrouter/free;z-ai/glm-5.3:free"
+    )
 
     # blood | playwright | http - see src/newsroom/fetchers.
     fetcher: Literal["blood", "playwright", "http"] = "http"

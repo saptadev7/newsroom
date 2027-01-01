@@ -121,7 +121,7 @@ def run_render(conn, settings: Settings, draft_id) -> dict:
         (draft_id,),
     ).fetchone()
     if not row:
-        raise LookupError(f"no draft {draft_id}")
+        return {"skipped": "draft no longer exists", "draft_id": str(draft_id)}
     body = row["body_paragraphs"]
     if isinstance(body, str):
         import json as _json

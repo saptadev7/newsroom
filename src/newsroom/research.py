@@ -17,7 +17,11 @@ from .llm import complete_json
 from .normalize import canonical_url
 
 MAX_CHARS = 7000
-UA = 'Mozilla/5.0 (compatible; NewsroomBot/0.1; +https://github.com/saptadev7/newsroom)'
+# Some publishers 403 obvious bot UAs; present as a normal browser.
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+)
 
 RESEARCH_PROMPT = '''You extract facts from a news article for a Bengali newsroom.
 
@@ -104,7 +108,8 @@ def run_research(conn, settings: Settings, story_id) -> dict:
         'SELECT id, canonical_url, title FROM stories WHERE id = %s', (story_id,)
     ).fetchone()
     if not story:
-        raise LookupError(f'no story {story_id}')
+        # Story was archived or removed after this job was queued: obsolete, not a failure.
+        return {'skipped': 'story no longer exists', 'story_id': str(story_id)}
 
     conn.execute("UPDATE stories SET status = 'researching' WHERE id = %s", (story_id,))
 

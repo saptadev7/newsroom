@@ -75,6 +75,9 @@ def run_write(conn, settings: Settings, story_id) -> dict:
         (story_id,),
     ).fetchone()
     if not row:
+        exists = conn.execute("SELECT 1 AS x FROM stories WHERE id=%s", (story_id,)).fetchone()
+        if not exists:
+            return {"skipped": "story no longer exists", "story_id": str(story_id)}
         raise LookupError(f"no verified report for story {story_id}")
 
     conn.execute("UPDATE stories SET status='writing_pending' WHERE id=%s", (story_id,))
@@ -137,7 +140,7 @@ def run_review(conn, settings: Settings, draft_id) -> dict:
         (draft_id,),
     ).fetchone()
     if not row:
-        raise LookupError(f"no draft {draft_id}")
+        return {"skipped": "draft no longer exists", "draft_id": str(draft_id)}
 
     review = complete_json(
         settings,
