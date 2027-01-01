@@ -45,6 +45,20 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
     if row["status"] not in ("approved", "image_generated", "awaiting_approval"):
         raise PublishError(f"story status {row['status']} is not publishable")
 
+    # One story, one post. A re-run after a lost reply must not double-post.
+    already = conn.execute(
+        """SELECT media_id FROM publications
+           WHERE story_id = %s AND status = 'published'
+           ORDER BY published_at DESC LIMIT 1""",
+        (story_id,),
+    ).fetchone()
+    if already:
+        return {
+            "skipped": "already published",
+            "story_id": str(story_id),
+            "media_id": already["media_id"],
+        }
+
     token, chat_id = _require_creds(settings)
 
     caption = (row["headline"] or "")[:1000]

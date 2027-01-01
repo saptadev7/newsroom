@@ -133,8 +133,17 @@ def run_research(conn, settings: Settings, story_id) -> dict:
         # Story was archived or removed after this job was queued: obsolete, not a failure.
         return {'skipped': 'story no longer exists', 'story_id': str(story_id)}
 
+    # Relevance is a precondition for spending anything: no model call, no fetch.
+    from .stance import archive_if_irrelevant
+
+    off_topic = archive_if_irrelevant(conn, story_id)
+    if off_topic is not None:
+        return {'skipped': 'off-topic, archived', 'relevance': off_topic,
+                'story_id': str(story_id)}
+
     conn.execute("UPDATE stories SET status = 'researching' WHERE id = %s", (story_id,))
 
+    meta: dict = {}
     final_url, text = fetch_article(story['canonical_url'], settings, conn)
     if len(text) < 400:
         raise RuntimeError(f'article text too short ({len(text)} chars) to research')
@@ -145,6 +154,7 @@ def run_research(conn, settings: Settings, story_id) -> dict:
         RESEARCH_PROMPT.format(url=final_url, title=story['title'], text=text),
         max_tokens=4096,
         story_id=str(story_id),
+        meta=meta,
     )
     if isinstance(report, list):
         raise RuntimeError('research model returned a list, not an object')
@@ -169,7 +179,7 @@ def run_research(conn, settings: Settings, story_id) -> dict:
             reported_claims, allegations, official_statements, unverified, conflicts,
             unknown, timeline, provider, model)
         VALUES (%s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
-                %s::jsonb, %s::jsonb, %s::jsonb, 'gemini', %s)
+                %s::jsonb, %s::jsonb, %s::jsonb, %s, %s)
         ON CONFLICT (story_id) DO UPDATE SET
             summary_english = EXCLUDED.summary_english,
             confirmed_facts = EXCLUDED.confirmed_facts,
@@ -193,7 +203,8 @@ def run_research(conn, settings: Settings, story_id) -> dict:
             json.dumps(_as_list(report.get('conflicts'))),
             json.dumps(_as_list(report.get('unknown'))),
             json.dumps(_as_list(report.get('timeline'))),
-            settings.model_research,
+            meta.get('provider') or 'unknown',
+            meta.get('model') or settings.model_research,
         ),
     )
 

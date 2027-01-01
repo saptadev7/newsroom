@@ -6,9 +6,11 @@ Used identically by a developer on Windows and by the GitHub Actions tick.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import sys
 import traceback
+from pathlib import Path
 
 from . import __version__
 from .config import get_settings
@@ -21,6 +23,7 @@ from .db import (
     heartbeat,
     migrate,
     requeue_stale,
+    reset_orphan_story_status,
 )
 from .handlers import HANDLERS
 
@@ -184,25 +187,49 @@ def _cmd_enqueue(args) -> int:
 def _cmd_tick(args) -> int:
     """One work cycle: recover leases, claim due jobs, run them, exit.
 
-    This is the only thing that runs in production, every 10 minutes. It is
-    deliberately short-lived: a cancelled run loses nothing, because every
-    story's progress is a row status, not process memory.
+    This is the only thing that runs in production: every 2 hours between 09:00
+    and 23:00, from a scheduled task. It is deliberately short-lived: a cancelled
+    run loses nothing, because every story's progress is a row status, not
+    process memory. Everything it decides is written to logs/tick-YYYYMMDD.log,
+    so an overnight failure leaves a trace.
     """
     settings = get_settings()
     ran = 0
     failed = 0
+
+    log_dir = Path("logs")
+    log_dir.mkdir(exist_ok=True)
+    log_path = log_dir / f"tick-{datetime.date.today().isoformat()}.log"
+
+    def emit(obj: dict) -> None:
+        line = json.dumps(obj, ensure_ascii=False, default=str)
+        print(line)
+        try:
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError:
+            pass  # logging must never stop the pipeline
+
+    emit({"tick": "start", "worker": settings.worker_id, "note": args.note or "tick"})
+
     if not args.no_discover:
         from .discovery import run_discovery
 
         with connection(settings) as conn:
-            print(json.dumps({"discovery": run_discovery(conn, settings)}))
+            emit({"discovery": run_discovery(conn, settings)})
 
     with connection(settings) as conn:
         requeued = requeue_stale(conn, settings.job_lease_seconds)
+        revived = reset_orphan_story_status(conn)
         heartbeat(conn, settings.worker_id, note=args.note or "tick")
         jobs = claim_jobs(conn, settings.worker_id, args.limit)
+        for story in revived:
+            kind = "research" if story["status"] == "discovered" else "write"
+            enqueue(conn, kind, {"story_id": str(story["id"])})
     if requeued:
-        print(json.dumps({"requeued_stale": requeued}))
+        emit({"requeued_stale": requeued})
+    if revived:
+        emit({"revived_orphan_stories": len(revived)})
 
     for job in jobs:
         handler = HANDLERS.get(job["kind"])
@@ -213,7 +240,7 @@ def _cmd_tick(args) -> int:
                 handler(conn, job["payload"])
                 finish_job(conn, job["id"])
                 ran += 1
-                print(json.dumps({"job": str(job["id"]), "kind": job["kind"], "status": "done"}))
+                emit({"job": str(job["id"]), "kind": job["kind"], "status": "done"})
             except Exception as exc:  # noqa: BLE001 - a bad story must not stop the tick
                 from .llm import QuotaError
                 if isinstance(exc, QuotaError):
@@ -225,27 +252,23 @@ def _cmd_tick(args) -> int:
                            last_error=%s WHERE id=%s""",
                         (settings.quota_park_seconds, f"parked(quota): {exc}"[:500], job["id"]),
                     )
-                    print(json.dumps(
-                        {"job": str(job["id"]), "kind": job["kind"], "status": "parked"}
-                    ))
+                    emit({"job": str(job["id"]), "kind": job["kind"], "status": "parked"})
                     continue
                 failed += 1
                 # The connection autocommits, so there is no aborted transaction
                 # to clear; the failure itself is what has to be recorded.
                 state = fail_job(conn, job, f"{type(exc).__name__}: {exc}", settings)
-                print(
-                    json.dumps(
-                        {
-                            "job": str(job["id"]),
-                            "kind": job["kind"],
-                            "status": state,
-                            "error": f"{type(exc).__name__}: {exc}"[:400],
-                        }
-                    )
+                emit(
+                    {
+                        "job": str(job["id"]),
+                        "kind": job["kind"],
+                        "status": state,
+                        "error": f"{type(exc).__name__}: {exc}"[:400],
+                    }
                 )
                 if args.verbose:
                     traceback.print_exc()
-    print(json.dumps({"claimed": len(jobs), "ok": ran, "failed": failed}))
+    emit({"claimed": len(jobs), "ok": ran, "failed": failed})
     return 0 if failed == 0 else 1
 
 

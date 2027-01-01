@@ -50,6 +50,10 @@ def _render(conn: psycopg.Connection, payload: dict) -> None:
 def _publish(conn: psycopg.Connection, payload: dict) -> None:
     from .config import get_settings
     settings = get_settings()
+    # PUBLISH_ENABLED is the one switch that stops the channel without touching
+    # code. Off means the job completes and nothing is sent.
+    if not settings.publish_enabled:
+        return
     if settings.publish_provider == "telegram":
         from .publisher_telegram import run_publish
     else:

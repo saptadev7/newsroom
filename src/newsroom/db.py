@@ -144,8 +144,32 @@ def requeue_stale(conn: psycopg.Connection, lease_seconds: int) -> int:
     return len(list(rows))
 
 
-def finish_job(conn: psycopg.Connection, job_id) -> None:
-    conn.execute(
+def reset_orphan_story_status(conn: psycopg.Connection) -> list[dict]:
+    """Step a story back when the job that moved it forward died.
+
+    A story parked at 'researching' or 'writing_pending' with no live job is
+    invisible forever: nothing re-queues it and no stage will touch it. This
+    returns those rows so the caller can re-enqueue the right job.
+    """
+    rows = conn.execute(
+        """
+        UPDATE stories s SET status = CASE
+                 WHEN s.status = 'researching'     THEN 'discovered'
+                 WHEN s.status = 'writing_pending' THEN 'verified'
+                 ELSE s.status END
+        WHERE s.status IN ('researching', 'writing_pending')
+          AND NOT EXISTS (
+              SELECT 1 FROM jobs j
+              WHERE j.status IN ('pending', 'running')
+                AND j.payload->>'story_id' = s.id::text
+          )
+        RETURNING id, status
+        """
+    )
+    return list(rows)
+
+
+def finish_job(conn: psycopg.Connection, job_id) -> None:    conn.execute(
         "UPDATE jobs SET status = 'done', locked_by = NULL, updated_at = now() WHERE id = %s",
         (job_id,),
     )

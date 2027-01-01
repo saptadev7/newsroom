@@ -191,28 +191,33 @@ def _record(settings: Settings, agent: str, story_id: str | None, provider: str,
 
 
 def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int = 1400,
-                  story_id: str | None = None) -> dict:
+                  story_id: str | None = None, meta: dict | None = None) -> dict:
     """Ask the task's model for JSON, falling back to the next provider.
 
     Provider order is taken from the task→model table in settings.  Every
     attempt is recorded in `agent_runs`.  If the entire chain fails, the job
     is parked (caller must check `status` and retry later); nothing is silently
     dropped.
+
+    `meta`, when passed, is filled with the provider and model that actually
+    answered, so the row that stores the result does not claim "gemini" for
+    work Groq did.
     """
     # choose the model list for this task
     chain: list[tuple[str, str]] = []
     if task == "research":
         chain.append(("gemini", settings.model_research))
-        chain.append(("groq", settings.model_second_opinion))
+        chain.append(("groq", settings.model_groq))
         for model in _openrouter_chain(settings.model_openrouter_research):
             chain.append(("openrouter", model))
     elif task == "verify":
-        chain.append(("groq", settings.model_second_opinion))
+        chain.append(("groq", settings.model_groq))
         chain.append(("gemini", settings.model_research))
         for model in _openrouter_chain(settings.model_openrouter_verify):
             chain.append(("openrouter", model))
     else:
         chain.append(("gemini", settings.model_classify))
+        chain.append(("groq", settings.model_groq))
         for model in _openrouter_chain(settings.model_openrouter_classify):
             chain.append(("openrouter", model))
 
@@ -236,6 +241,9 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
             parsed = json.loads(_clean(raw))
             latency_ms = int((datetime.datetime.now() - start).total_seconds() * 1000)
             _record(settings, task, story_id, provider, model, None, None, latency_ms, None)
+            if meta is not None:
+                meta["provider"] = provider
+                meta["model"] = model
             return parsed
         except (LLMError, json.JSONDecodeError, httpx.HTTPError) as exc:
             if isinstance(exc, QuotaError):

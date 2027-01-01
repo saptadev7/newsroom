@@ -85,13 +85,14 @@ MEDIUM_KEYWORDS: dict[str, int] = {
     "হিন্দু": 2,
     "সনাতন": 2,
     "ভগবান": 2,
-    "দiwali": 2,
+    "দিওয়ালি": 2,
     "হোলী": 2,
     "নবরাত্রি": 2,
     "কুম্ভ মেলা": 2,
-    "সাটী": 2,
+    "সতী": 2,
     "শাস্ত্র": 2,
-    "গোচ্ছু": 2,
+    "গো-হত্যা": 2,
+    "গোরু": 2,
 }
 
 MAX_WEIGHT = 8.0
@@ -142,6 +143,40 @@ def score_relevance(text: str) -> tuple[float, list[str]]:
 
 def passes_filter(score: float) -> bool:
     return score >= THRESHOLD
+
+
+def story_relevance(conn, story_id) -> float:
+    """The story's Hindu-watcher relevance, scored on the spot when unset.
+
+    Every pipeline stage calls this before spending anything: a story that is
+    not about Hindus must never reach the researcher, the writer, the card, or
+    the channel. Old rows predate the filter, so a NULL score is computed from
+    the headline rather than trusted.
+    """
+    row = conn.execute(
+        "SELECT title, relevance_score FROM stories WHERE id = %s", (story_id,)
+    ).fetchone()
+    if not row:
+        return 0.0
+    score = row["relevance_score"]
+    if score is None:
+        score, _ = score_relevance(row["title"] or "")
+    return float(score)
+
+
+def archive_if_irrelevant(conn, story_id) -> float | None:
+    """Archive an off-topic story and return its score, or None when it passes."""
+    score = story_relevance(conn, story_id)
+    if passes_filter(score):
+        return None
+    conn.execute(
+        """UPDATE stories
+              SET status = 'archived',
+                  relevance_score = %s
+            WHERE id = %s AND status <> 'published'""",
+        (score, story_id),
+    )
+    return score
 
 
 def format_matches(matches: list[str]) -> str:

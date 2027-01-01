@@ -116,7 +116,6 @@ normalize.py). Gate: 3 sources configured, 1 real story, duplicates merged.
   call is what Neon kills with `idle_in_transaction_session_timeout`.
 
 ## Agent Reach (optional reader, off by default)
-
 `src/newsroom/agent_reach.py` reads a page as Markdown through
 https://agent-reach.ai when plain HTTP is blocked (403) or returns a stub under
 400 characters. `fetch_article` tries HTTP first, then this.

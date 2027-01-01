@@ -81,6 +81,7 @@ def run_write(conn, settings: Settings, story_id) -> dict:
         raise LookupError(f"no verified report for story {story_id}")
 
     conn.execute("UPDATE stories SET status='writing_pending' WHERE id=%s", (story_id,))
+    meta: dict = {}
     draft = complete_json(
         settings,
         "research",  # reuse writing-capable model slot; task routing can evolve later
@@ -97,6 +98,7 @@ def run_write(conn, settings: Settings, story_id) -> dict:
         ),
         max_tokens=2200,
         story_id=str(story_id),
+        meta=meta,
     )
 
     headline = str(draft.get("headline") or "").strip()[:200]
@@ -119,7 +121,8 @@ def run_write(conn, settings: Settings, story_id) -> dict:
             story_id, version, str(draft.get("kind") or "straight"),
             headline, dek, json.dumps(body, ensure_ascii=False),
             json.dumps(draft.get("sources") or [row["canonical_url"]], ensure_ascii=False),
-            sum(len(p) for p in body), "gemini", settings.model_writing,
+            sum(len(p) for p in body), meta.get("provider") or "unknown",
+            meta.get("model") or settings.model_writing,
         ),
     ).fetchone()["id"]
 

@@ -29,9 +29,12 @@ class Settings(BaseSettings):
     # Verified live on 2026-12-31 with scripts/check_providers.py.
     # Free-tier IDs move; re-run that script before changing these.
     model_writing: str = "gemini-flash-lite-latest"
-    model_research: str = "gemini-flash-latest"
+    model_research: str = "gemini-flash-lite-latest"
     model_classify: str = "gemini-flash-lite-latest"
     model_second_opinion: str = "gemini-flash-lite-latest"
+    # Groq serves its own model ids; keeping this separate from the Gemini
+    # fallback stops a Gemini id from being sent to Groq as a 404.
+    model_groq: str = "openai/gpt-oss-120b"
     model_openrouter_research: str = (
         "z-ai/glm-5.3:free;liquid/lfm-3-1.7b:free;nvidia/nemotron-3.5-super-vl:free;"
         "~recursive/flint-latest:free;openrouter/free"
