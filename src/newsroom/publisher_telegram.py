@@ -66,6 +66,9 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
         (story_id,),
     ).fetchone()
     if already:
+        # A re-processed story can sit at image_generated even though a card was
+        # already sent. Heal the status so it stops looking stuck.
+        conn.execute("UPDATE stories SET status='published' WHERE id=%s", (story_id,))
         return {
             "skipped": "already published",
             "story_id": str(story_id),
