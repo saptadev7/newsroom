@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -16,27 +17,42 @@ export type Story = {
   imagePath: string | null;
 };
 
-const CHIPS: Record<string, string> = {
-  awaiting_approval: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-  approved: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-  published: "bg-emerald-600/20 text-emerald-200 border-emerald-600/40",
-  rejected: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-  verification_failed: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+const TONE: Record<string, string> = {
+  published: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
+  approved: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+  awaiting_approval: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+  revision_required: "border-rose-500/40 bg-rose-500/10 text-rose-300",
+  rejected: "border-rose-500/40 bg-rose-500/10 text-rose-300",
+  verification_failed: "border-rose-500/40 bg-rose-500/10 text-rose-300",
+  image_generated: "border-violet-500/40 bg-violet-500/10 text-violet-300",
+  design_pending: "border-violet-500/30 bg-violet-500/10 text-violet-300",
+  editorial_review: "border-sky-500/40 bg-sky-500/10 text-sky-300",
+  writing_pending: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+  draft_generated: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+  researching: "border-blue-500/40 bg-blue-500/10 text-blue-300",
+  research_pending: "border-blue-500/30 bg-blue-500/10 text-blue-300",
+  verified: "border-indigo-500/40 bg-indigo-500/10 text-indigo-300",
+  archived: "border-neutral-700 bg-neutral-800/40 text-neutral-500",
 };
 
 function chipClass(status: string): string {
-  return CHIPS[status] ?? "bg-neutral-500/10 text-neutral-400 border-neutral-600/40";
+  return TONE[status] ?? "border-neutral-700 bg-neutral-800/40 text-neutral-400";
 }
 
-function when(iso: string): string {
-  const d = new Date(iso);
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Asia/Kolkata",
-  }).format(d);
+function relTime(iso: string): string {
+  const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.round(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.round(diff / 3600)}h ago`;
+  return `${Math.round(diff / 86400)}d ago`;
+}
+
+function host(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
 }
 
 export function StoryRow({ story }: { story: Story }) {
@@ -65,31 +81,47 @@ export function StoryRow({ story }: { story: Story }) {
   const canDecide = story.status === "awaiting_approval";
 
   return (
-    <li className="border-b border-line/70 py-4 last:border-0">
+    <article className="group relative">
       <div className="flex flex-wrap items-center gap-2">
-        <span className={`rounded-full border px-2 py-0.5 text-[11px] uppercase tracking-wide ${chipClass(story.status)}`}>
+        <span className={`chip ${chipClass(story.status)}`}>
+          <span className="h-1 w-1 rounded-full bg-current" />
           {story.status.replaceAll("_", " ")}
         </span>
         {story.category ? (
-          <span className="text-[11px] text-neutral-500">{story.category}</span>
+          <span className="rounded-full bg-panel2 px-2 py-0.5 text-[10px] uppercase tracking-wide text-neutral-500">
+            {story.category}
+          </span>
         ) : null}
-        <span className="text-[11px] text-neutral-600">{when(story.discoveredAt)} IST</span>
+        <span className="text-[11px] text-neutral-600">{relTime(story.discoveredAt)}</span>
+        {story.imagePath ? (
+          <span className="text-[11px] text-violet-400/80">card rendered</span>
+        ) : null}
       </div>
 
-      <a href={`/story/${story.id}`} className="mt-2 block font-bengali text-[17px] leading-relaxed text-neutral-100 hover:text-white">
+      <Link
+        href={`/story/${story.id}`}
+        className="mt-2 block font-bengali text-[18px] font-medium leading-relaxed text-neutral-100 transition-colors group-hover:text-white sm:text-[19px]"
+      >
         {story.headline ?? story.title}
-      </a>
+      </Link>
 
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-neutral-500">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-1 w-1 rounded-full bg-neutral-600" />
+          {story.sourceName ?? host(story.canonicalUrl)}
+        </span>
         <a
           href={story.canonicalUrl}
           target="_blank"
           rel="noreferrer noopener"
-          className="truncate underline-offset-4 hover:text-neutral-300 hover:underline"
+          className="link-quiet truncate max-w-[240px]"
+          onClick={(e) => e.stopPropagation()}
         >
-          {story.sourceName ?? new URL(story.canonicalUrl).hostname}
+          original ↗
         </a>
-        {story.imagePath ? <span className="text-neutral-500">rendered</span> : null}
+        <Link href={`/story/${story.id}`} className="link-quiet ml-auto">
+          open →
+        </Link>
       </div>
 
       {canDecide ? (
@@ -104,13 +136,13 @@ export function StoryRow({ story }: { story: Story }) {
           <button
             onClick={() => decide("rejected")}
             disabled={busy || pending}
-            className="rounded-md border border-line px-3 py-1.5 text-xs font-semibold text-neutral-300 disabled:opacity-40"
+            className="btn"
           >
             Reject
           </button>
           {error ? <span className="text-xs text-accent">{error}</span> : null}
         </div>
       ) : null}
-    </li>
+    </article>
   );
 }

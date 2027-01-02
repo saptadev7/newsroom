@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { LogoutButton } from "@/app/logout-button";
+import { PageHeader } from "@/components/ui";
 
 type HealthIssue = { kind: string; message: string };
 type JobRow = { id: string; kind: string; status: string; attempts: number; maxAttempts: number; lockedBy: string | null; lockedAt: string | null; lastError: string | null; runAfter: string; createdAt: string };
@@ -104,21 +104,15 @@ export default function MonitorClient({
 
   if (!health) {
     return (
-      <main className="mx-auto max-w-5xl px-5 pb-24 pt-10">
-        <header className="flex items-baseline justify-between">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">Live pipeline</h1>
-            <p className="mt-0.5 text-xs text-neutral-500">Hindu Watch newsroom health</p>
-          </div>
-          <LogoutButton />
-        </header>
+      <main className="space-y-6">
+        <PageHeader eyebrow="Operations" title="Live pipeline" subtitle="Hindu Watch newsroom health" />
         {error ? (
-          <div className="mt-6 rounded-lg border border-accent/40 bg-accent/10 p-4 text-sm">
+          <div className="rounded-lg border border-accent/40 bg-accent/10 p-4 text-sm">
             <p className="font-semibold text-accent">Unable to read pipeline</p>
             <p className="mt-1 break-words text-neutral-300">{error}</p>
           </div>
         ) : (
-          <div className="mt-8 text-center text-neutral-500 text-sm">loading…</div>
+          <div className="mt-8 text-center text-sm text-neutral-500">loading…</div>
         )}
       </main>
     );
@@ -131,25 +125,21 @@ export default function MonitorClient({
   const nextTickStr = nextTick ? whenIST(nextTick.toISOString()) + " IST" : "—";
 
   return (
-    <main className="mx-auto max-w-5xl px-5 pb-24 pt-10">
-      <header className="flex items-baseline justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Live pipeline</h1>
-          <p className="mt-0.5 text-xs text-neutral-500">
-            Auto-refreshes every 30 s · now {whenIST(health.now)} IST
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+    <main className="space-y-6">
+      <PageHeader
+        eyebrow="Operations"
+        title="Live pipeline"
+        subtitle={`Auto-refreshes every 30 s · now ${whenIST(health.now)} IST`}
+        right={
           <button
             onClick={handleRefresh}
             disabled={refreshing}
-            className="rounded-md border border-line px-3 py-1.5 text-xs font-semibold text-neutral-300 disabled:opacity-50"
+            className="btn"
           >
             {refreshing ? "…" : "refresh"}
           </button>
-          <LogoutButton />
-        </div>
-      </header>
+        }
+      />
 
       <section className={`mt-6 rounded-lg border px-4 py-3 ${
         health.ok

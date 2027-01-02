@@ -2,12 +2,72 @@
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: dark; }
+:root {
+  color-scheme: dark;
+}
 
-html, body { height: 100%; }
+html,
+body {
+  height: 100%;
+}
 
 body {
-  background: #0b0d10;
+  background-color: #080a0d;
+  background-image: radial-gradient(
+      900px 500px at 15% -10%,
+      rgba(225, 29, 72, 0.07),
+      transparent 60%
+    ),
+    radial-gradient(700px 400px at 95% 0%, rgba(56, 189, 248, 0.05), transparent 55%);
+  background-attachment: fixed;
   color: #e7ecef;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgba(225, 29, 72, 0.35);
+}
+
+/* Slim scrollbars that match the console. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a333d transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2a333d;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl border border-line bg-panel/90 shadow-panel;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.08em];
+  }
+  .link-quiet {
+    @apply text-neutral-400 underline-offset-4 transition-colors hover:text-neutral-100 hover:underline;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-panel2 px-3 py-1.5 text-xs font-semibold text-neutral-200 transition-colors hover:border-neutral-600 hover:text-white disabled:opacity-40;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-ink transition-opacity hover:opacity-90 disabled:opacity-40;
+  }
+  .field {
+    @apply w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm text-neutral-100 outline-none transition-colors placeholder:text-neutral-600 focus:border-neutral-500;
+  }
+}
+
+/* Number columns line up without jitter. */
+.tabular {
+  font-variant-numeric: tabular-nums;
 }

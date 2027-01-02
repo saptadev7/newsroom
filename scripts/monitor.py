@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timedelta, time, timezone
+from datetime import UTC, datetime, time, timedelta
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -23,7 +23,7 @@ if hasattr(sys.stdout, "reconfigure"):
 from newsroom.config import get_settings
 from newsroom.db import connection
 
-UTC = timezone.utc
+UTC = UTC
 HEARTBEAT_STALE_MINUTES = 45
 
 
@@ -166,7 +166,7 @@ def main() -> int:
             print(f"  {r['kind']:14} {r['n']}")
     else:
         print("\n---- due now: none ----")
-    print(f"\n---- next pending (earliest run_after) ----")
+    print("\n---- next pending (earliest run_after) ----")
     print("  (see scripts/queue_depth.py for exact times)")
 
     print("\n---- workers / heartbeat ----")

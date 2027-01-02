@@ -222,7 +222,6 @@ def _cmd_tick(args) -> int:
         requeued = requeue_stale(conn, settings.job_lease_seconds)
         revived = reset_orphan_story_status(conn)
         heartbeat(conn, settings.worker_id, note=args.note or "tick")
-        jobs = claim_jobs(conn, settings.worker_id, args.limit)
         for story in revived:
             kind = "research" if story["status"] == "discovered" else "write"
             enqueue(conn, kind, {"story_id": str(story["id"])})
@@ -231,44 +230,58 @@ def _cmd_tick(args) -> int:
     if revived:
         emit({"revived_orphan_stories": len(revived)})
 
-    for job in jobs:
-        handler = HANDLERS.get(job["kind"])
+    # Each stage enqueues the next one (research -> write -> review -> render ->
+    # publish). Claiming only once per tick means a single story takes five
+    # half-hour ticks to reach Telegram, so drain until the ready queue is empty
+    # (or the pass budget is spent) inside this tick.
+    total_claimed = 0
+    passes = max(1, int(getattr(args, "passes", 6)))
+    for _pass_no in range(passes):
         with connection(settings) as conn:
-            try:
-                if handler is None:
-                    raise LookupError(f"no handler registered for kind {job['kind']!r}")
-                handler(conn, job["payload"])
-                finish_job(conn, job["id"])
-                ran += 1
-                emit({"job": str(job["id"]), "kind": job["kind"], "status": "done"})
-            except Exception as exc:  # noqa: BLE001 - a bad story must not stop the tick
-                from .llm import QuotaError
-                if isinstance(exc, QuotaError):
-                    # Park, don't burn attempts. Provider budget resets later, and
-                    # the job must stay 'pending' so the next tick can claim it.
-                    conn.execute(
-                        """UPDATE jobs SET status='pending', locked_by=NULL, locked_at=NULL,
-                           run_after=now() + make_interval(secs => %s),
-                           last_error=%s WHERE id=%s""",
-                        (settings.quota_park_seconds, f"parked(quota): {exc}"[:500], job["id"]),
+            jobs = claim_jobs(conn, settings.worker_id, args.limit)
+        if not jobs:
+            break
+        total_claimed += len(jobs)
+
+        for job in jobs:
+            handler = HANDLERS.get(job["kind"])
+            with connection(settings) as conn:
+                try:
+                    if handler is None:
+                        raise LookupError(f"no handler registered for kind {job['kind']!r}")
+                    handler(conn, job["payload"])
+                    finish_job(conn, job["id"])
+                    ran += 1
+                    emit({"job": str(job["id"]), "kind": job["kind"], "status": "done"})
+                except Exception as exc:  # noqa: BLE001 - a bad story must not stop the tick
+                    from .llm import QuotaError
+                    if isinstance(exc, QuotaError):
+                        # Park, don't burn attempts. Provider budget resets later, and
+                        # the job must stay 'pending' so the next tick can claim it.
+                        conn.execute(
+                            """UPDATE jobs SET status='pending', locked_by=NULL, locked_at=NULL,
+                               run_after=now() + make_interval(secs => %s),
+                               last_error=%s WHERE id=%s""",
+                            (settings.quota_park_seconds, f"parked(quota): {exc}"[:500], job["id"]),
+                        )
+                        emit({"job": str(job["id"]), "kind": job["kind"], "status": "parked"})
+                        continue
+                    failed += 1
+                    # The connection autocommits, so there is no aborted transaction
+                    # to clear; the failure itself is what has to be recorded.
+                    state = fail_job(conn, job, f"{type(exc).__name__}: {exc}", settings)
+                    emit(
+                        {
+                            "job": str(job["id"]),
+                            "kind": job["kind"],
+                            "status": state,
+                            "error": f"{type(exc).__name__}: {exc}"[:400],
+                        }
                     )
-                    emit({"job": str(job["id"]), "kind": job["kind"], "status": "parked"})
-                    continue
-                failed += 1
-                # The connection autocommits, so there is no aborted transaction
-                # to clear; the failure itself is what has to be recorded.
-                state = fail_job(conn, job, f"{type(exc).__name__}: {exc}", settings)
-                emit(
-                    {
-                        "job": str(job["id"]),
-                        "kind": job["kind"],
-                        "status": state,
-                        "error": f"{type(exc).__name__}: {exc}"[:400],
-                    }
-                )
-                if args.verbose:
-                    traceback.print_exc()
-    emit({"claimed": len(jobs), "ok": ran, "failed": failed})
+                    if args.verbose:
+                        traceback.print_exc()
+
+    emit({"claimed": total_claimed, "ok": ran, "failed": failed})
     return 0 if failed == 0 else 1
 
 
@@ -284,6 +297,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     tick = sub.add_parser("tick", help="recover leases, claim and run due jobs, exit")
     tick.add_argument("--limit", type=int, default=get_settings().job_batch)
+    tick.add_argument(
+        "--passes",
+        type=int,
+        default=6,
+        help="drain up to N batches in this tick so a story can finish end-to-end",
+    )
     tick.add_argument("--note", default="")
     tick.add_argument("-v", "--verbose", action="store_true")
     tick.add_argument(
