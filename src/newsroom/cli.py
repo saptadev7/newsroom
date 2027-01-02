@@ -13,6 +13,9 @@ import sys
 import traceback
 from pathlib import Path
 
+import psycopg
+from psycopg.rows import dict_row
+
 from . import __version__
 from .config import get_settings
 from .db import (
@@ -42,7 +45,12 @@ LLM_KINDS = frozenset({"research", "write", "review", "verify"})
 def _acquire_tick_lock(settings) -> bool:
     """Take the global tick lock, or return False if another tick holds it."""
     global _TICK_LOCK_CONN
-    _TICK_LOCK_CONN = connection(settings).__enter__()
+    _TICK_LOCK_CONN = psycopg.connect(
+        settings.require_database(),
+        row_factory=dict_row,
+        connect_timeout=20,
+        autocommit=True,
+    )
     row = _TICK_LOCK_CONN.execute(
         "SELECT pg_try_advisory_lock(%s) AS ok", (TICK_LOCK_KEY,)
     ).fetchone()
