@@ -25,10 +25,12 @@ def _require_creds(settings: Settings) -> tuple[str, str]:
 
 def run_publish(conn, settings: Settings, story_id: str) -> dict:
     row = conn.execute(
-        """SELECT s.id, s.status, d.id AS draft_id, d.headline,
+        """SELECT s.id, s.status, d.id AS draft_id, d.headline, d.dek, d.body_paragraphs,
+                  r.confirmed_facts, r.official_statements, r.summary_english,
                   g.id AS image_id, g.public_url, g.path
            FROM stories s
            JOIN content_drafts d ON d.story_id=s.id AND d.status='approved'
+           JOIN research_reports r ON r.story_id=s.id
            LEFT JOIN generated_images g ON g.draft_id=d.id AND g.status='passed'
            WHERE s.id=%s
            ORDER BY d.version DESC, g.created_at DESC LIMIT 1""",
@@ -38,6 +40,34 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
         raise LookupError(f"no approved draft/image for story {story_id}")
     if row["status"] not in ("approved", "image_generated", "awaiting_approval"):
         raise PublishError(f"story status {row['status']} is not publishable")
+
+    from .gate import evaluate_gate
+
+    gate = evaluate_gate(
+        {
+            "headline": row["headline"],
+            "dek": row["dek"] or "",
+            "body_paragraphs": row["body_paragraphs"],
+        },
+        {
+            "confirmed_facts": row["confirmed_facts"],
+            "official_statements": row["official_statements"],
+            "summary_english": row["summary_english"],
+        },
+    )
+    if not gate["ok"]:
+        conn.execute(
+            "UPDATE content_drafts SET status='revision_required' WHERE id=%s",
+            (row["draft_id"],),
+        )
+        conn.execute(
+            "UPDATE stories SET status='revision_required' WHERE id=%s", (story_id,)
+        )
+        return {
+            "blocked": "language_gate",
+            "story_id": str(story_id),
+            "reasons": gate["reasons"],
+        }
 
     token, ig = _require_creds(settings)
     image_url = row["public_url"]
