@@ -159,27 +159,32 @@ def run_research(conn, settings: Settings, story_id) -> dict:
     if isinstance(report, list):
         raise RuntimeError('research model returned a list, not an object')
 
-    # Semantic duplicate check: if another published story has matching
-    # confirmed facts, this is a duplicate event - archive it.
-    confirmed = json.dumps(_as_list(report.get('confirmed_facts')))
-    dup = conn.execute(
-        """SELECT s.id, s.title
+    # Semantic duplicate check: if a card published in the last 2 days covers
+    # the same event (overlapping confirmed facts), this is a duplicate - archive it.
+    new_facts = set(_as_list(report.get('confirmed_facts')))
+    recent = conn.execute(
+        """SELECT s.id, s.title, r.confirmed_facts
            FROM stories s
            JOIN research_reports r ON r.story_id = s.id
-           WHERE s.status = 'published'
-             AND r.confirmed_facts = %s
-             AND s.id <> %s
-           LIMIT 1""",
-        (confirmed, story_id),
-    ).fetchone()
-    if dup:
-        conn.execute(
-            """UPDATE stories SET status = 'archived', relevance_score = 0
-               WHERE id = %s""",
-            (story_id,),
-        )
-        return {'skipped': 'duplicate event', 'duplicate_of': str(dup['id']),
-                'story_id': str(story_id)}
+           JOIN publications p ON p.story_id = s.id AND p.status = 'published'
+           WHERE p.published_at >= now() - interval '2 days'
+             AND s.id <> %s""",
+        (story_id,),
+    ).fetchall()
+    for row in recent:
+        old_facts = set(_as_list(row['confirmed_facts']))
+        if not new_facts or not old_facts:
+            continue
+        overlap = len(new_facts & old_facts)
+        union = len(new_facts | old_facts)
+        if union and overlap / union >= 0.5:
+            conn.execute(
+                """UPDATE stories SET status = 'archived', relevance_score = 0
+                   WHERE id = %s""",
+                (story_id,),
+            )
+            return {'skipped': 'duplicate event', 'duplicate_of': str(row['id']),
+                    'story_id': str(story_id)}
 
     research_source_id = conn.execute(
         '''
