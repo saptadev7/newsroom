@@ -101,18 +101,28 @@ def _gemini(settings: Settings, model: str, prompt: str, max_tokens: int) -> str
 
 
 def _groq(settings: Settings, model: str, prompt: str, max_tokens: int) -> str:
+    json_payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+        "temperature": 0.2,
+        "response_format": {"type": "json_object"},
+    }
     r = httpx.post(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization": f"Bearer {settings.groq_api_key}"},
-        json={
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens,
-            "temperature": 0.2,
-            "response_format": {"type": "json_object"},
-        },
+        json=json_payload,
         timeout=HTTP_TIMEOUT,
     )
+    # Some Groq models reject response_format; retry once without it.
+    if r.status_code == 400 and "json" in (r.text or "").lower():
+        json_payload.pop("response_format", None)
+        r = httpx.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+            json=json_payload,
+            timeout=HTTP_TIMEOUT,
+        )
     if r.status_code != 200:
         if r.status_code in TRANSIENT_STATUS:
             raise TransientError(f"groq {model} {r.status_code}: {r.text[:200]}")
