@@ -295,23 +295,74 @@ def render_html_to_png(html: str, out: Path) -> Path:
 
 
 def upload_render(path: Path, key: str, settings: Settings) -> str | None:
-    """Optional R2/S3-compatible upload. Returns public URL or None when not configured."""
+    """Public URL for a rendered card.
+
+    Tries R2/S3 first (configured credentials), then falls back to Telegraph
+    (telegra.ph) - free anonymous image hosting, no API key, images persist.
+    Returns None when everything fails; caller degrades to text-only publish.
+    """
+    # 1) R2/S3-compatible bucket (when credentials are configured).
     endpoint = (os.getenv("R2_ENDPOINT") or "").strip()
     bucket = (os.getenv("R2_BUCKET") or "").strip()
     public_base = (os.getenv("R2_PUBLIC_BASE") or "").strip().rstrip("/")
     access = (os.getenv("R2_ACCESS_KEY_ID") or "").strip()
     secret = (os.getenv("R2_SECRET_ACCESS_KEY") or "").strip()
-    if not (endpoint and bucket and public_base and access and secret):
-        return None
-    # Minimal S3 PUT with boto3 if available; else skip (keeps $0/no hard dep).
+    if endpoint and bucket and public_base and access and secret:
+        try:
+            import boto3
+
+            s3 = boto3.client(
+                "s3",
+                endpoint_url=endpoint,
+                aws_access_key_id=access,
+                aws_secret_access_key=secret,
+            )
+            s3.upload_file(str(path), bucket, key, ExtraArgs={"ContentType": "image/png"})
+            return f"{public_base}/{key}"
+        except Exception:
+            pass  # fall through to Telegraph
+
+    # 2) Telegraph: free, no API key, images persist indefinitely.
     try:
-        import boto3
-        s3 = boto3.client("s3", endpoint_url=endpoint,
-                          aws_access_key_id=access, aws_secret_access_key=secret)
-        s3.upload_file(str(path), bucket, key, ExtraArgs={"ContentType": "image/png"})
-        return f"{public_base}/{key}"
+        import httpx
+
+        with open(path, "rb") as fh:
+            r = httpx.post(
+                "https://api.telegra.ph/upload",
+                files={"file": (path.name, fh, "image/png")},
+                timeout=60.0,
+            )
+        if r.status_code == 200:
+            data = r.json()
+            if isinstance(data, list) and data and "src" in data[0]:
+                return f"https://telegra.ph{data[0]['src']}"
     except Exception:
-        return None
+        pass
+    return None
+
+
+def render_card_to_file(
+    headline: str,
+    dek: str | None,
+    body_paragraphs: list[str],
+    source_url: str,
+    out: Path,
+) -> Path:
+    """Render a card to a local PNG file with no DB side effects.
+
+    Used by the publisher when the rendered PNG is missing locally because it
+    was rendered on another machine (e.g. GitHub Actions vs Windows task).
+    Re-creates the same card locally so it can be sent to Telegram with the
+    image attached instead of falling back to text-only.
+    """
+    body = [p for p in body_paragraphs if p][:4]
+    if len(body) < 4 and dek:
+        body = [dek, *body][:4]
+    html = _html(headline, dek or "", body, source_url)
+    out = Path(out).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    render_html_to_png(html, out)
+    return out
 
 
 def run_render(conn, settings: Settings, draft_id) -> dict:

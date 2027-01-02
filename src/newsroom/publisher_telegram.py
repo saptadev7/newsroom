@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 
 from .config import Settings
+from .renderer import render_card_to_file
 from .research import (
     _topic_duplicate_check,
 )
@@ -38,7 +39,8 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
         """SELECT s.id, s.status, s.canonical_url,
                   d.id AS draft_id, d.headline, d.dek, d.body_paragraphs,
                   r.confirmed_facts, r.official_statements, r.summary_english,
-                  g.id AS image_id, g.path
+                  g.id AS image_id, g.path, g.public_url,
+                  d.sources
            FROM stories s
            JOIN content_drafts d ON d.story_id=s.id AND d.status='approved'
            JOIN research_reports r ON r.story_id=s.id
@@ -138,10 +140,47 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
 
     # Attach the rendered PNG if we have a local file.
     image_path = row["path"]
-    if image_path:
+    p = Path(image_path) if image_path else None
+    if p and not p.exists():
+        # Rendered on another machine: re-create the card locally so we can
+        # attach the image instead of falling back to text-only.
+        sources_raw = row.get("sources") or "[]"
+        if isinstance(sources_raw, str):
+            import json as _json
+
+            try:
+                sources_raw = _json.loads(sources_raw)
+            except Exception:
+                sources_raw = []
+        source_url = str(sources_raw[0]) if sources_raw else ""
+        body = row["body_paragraphs"]
+        if isinstance(body, str):
+            import json as _json
+
+            body = _json.loads(body)
+        out = Path("out") / "renders" / f"{row['story_id']}-{row['draft_id']}.png"
+        render_card_to_file(
+            row["headline"],
+            row["dek"] or "",
+            body,
+            source_url,
+            out,
+        )
+        # Try to get a public URL too (Telegraph/R2) for cross-machine sharing.
+        from .renderer import upload_render
+
+        public_url = upload_render(out, f"renders/{out.name}", settings) or None
+        conn.execute(
+            """UPDATE generated_images
+               SET path=%s, public_url=COALESCE(%s, public_url)
+               WHERE id=%s""",
+            (str(out), public_url, row["image_id"]),
+        )
+        image_path = str(out)
         p = Path(image_path)
-        if p.exists():
-            files["photo"] = (p.name, p.read_bytes(), "image/png")
+
+    if p and p.exists():
+        files["photo"] = (p.name, p.read_bytes(), "image/png")
 
     if files:
         r = httpx.post(
@@ -150,8 +189,20 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
             files=files,
             timeout=60.0,
         )
+    elif row["public_url"]:
+        # Local PNG missing (rendered on another machine): send by public URL.
+        r = httpx.post(
+            f"https://api.telegram.org/bot{token}/sendPhoto",
+            data={
+                "chat_id": chat_id,
+                "photo": row["public_url"],
+                "caption": caption,
+                "parse_mode": "HTML",
+            },
+            timeout=60.0,
+        )
     else:
-        # No local PNG on this machine: still publish the headline as text.
+        # No local PNG and no public URL: still publish the headline as text.
         r = httpx.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
             data={"chat_id": chat_id, "text": caption, "parse_mode": "HTML"},
