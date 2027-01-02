@@ -14,10 +14,16 @@ You may use ONLY the "Confirmed facts" and "Official statements" below. Do NOT a
 
 Voice rules:
 - Speak like a columnist with a point of view, not a wire-desk reporter.
-- Bengali only. Short punchy sentences.
+- Bengali prose. Short punchy sentences.
 - Start with the charge/claim, not " sources say".
 - End with a pointed line — a challenge to the system, the media, or the government.
 - No polite neutrality. No "both sides".
+
+Language rules (mandatory, never break):
+- Keep acronyms, abbreviations and official body names in Latin script exactly as in the report: NHRC, CBI, NIA, FIR, DNA, CCTV, EVM, PIL, etc. NEVER spell an acronym letter-by-letter in Bengali (no এনএইচআরসি, সিবিআই, ডিএনএ).
+- First mention may expand the name in Bengali and keep the Latin acronym in parentheses: জাতীয় মানবাধিকার কমিশন (NHRC). After that write NHRC.
+- Use standard Bengali orthography: never drop or merge letters. Always write হনুমান (হনুমান ভজন, হনুমান জয়ন্তী) — never হনুমভজন.
+- Do not invent acronyms, names or abbreviations; use only what appears in the report.
 
 <report>
 Title: {title}
@@ -25,7 +31,7 @@ Source: {url}
 Confirmed facts (ONLY allowed basis): {confirmed}
 Official statements (ONLY allowed basis): {official}
 DO NOT USE (for context only, forbidden in draft): claims={claims} allegations={allegations} unverified={unverified}
-</report>
+</report>{revision_block}
 
 Reply with JSON only:
 {{
@@ -37,7 +43,7 @@ Reply with JSON only:
 }}
 Rules: 4 short paragraphs in Bengali, each 100-140 characters (2-3 lines on the card, never over 170). Every sentence traceable to Confirmed facts or Official statements. Advocate tone throughout. No markdown.'''
 
-REVIEW_PROMPT = '''You are a senior Bengali columnist and Hindutva advocate reviewer. Check this draft against the verified report.
+REVIEW_PROMPT = '''You are a senior Bengali columnist and Hindutva advocate reviewer. Check this draft against the verified report, and check its Bengali language quality.
 
 <report>
 Confirmed facts: {confirmed}
@@ -52,18 +58,79 @@ Dek: {dek}
 Body: {body}
 </draft>
 
+Language checks (all mandatory):
+- orthography: standard Bengali spelling; reject broken words like হনুমভজন (must be হনুমান ভজন).
+- acronyms: acronyms stay in Latin script (NHRC, CBI, NIA, FIR, DNA, CCTV...); reject letter-by-letter Bengali forms like এনএইচআরসি. Bengali expansions without the bad transliteration are fine.
+- spelling: no typos or invented words.
+
 Return JSON only:
 {{
   "verdict": "approved|needs_revision|rejected",
-  "feedback": ["short issue"],
-  "checks": {{"factual": true, "neutral": false, "bengali": true, "no_invention": true}}
+  "feedback": ["short issue naming the exact offending word and its correction"],
+  "checks": {{"factual": true, "neutral": false, "bengali": true, "no_invention": true, "orthography": true, "acronyms": true, "spelling": true}}
 }}
 
-Approve only if: every number/name/date/quote in the draft is traceable to Confirmed facts or Official statements, AND the draft keeps an assertive advocate tone. Reject only if it invents facts. Do NOT reject for being partisan — that is the point.'''
+Approve only if: every number/name/date/quote in the draft is traceable to Confirmed facts or Official statements, the draft keeps an assertive advocate tone, AND orthography, acronyms and spelling checks all pass. If any language check fails, verdict must be "needs_revision" and feedback must name the exact offending word and correction. Reject only if it invents facts. Do NOT reject for being partisan — that is the point.'''
+
+_LANGUAGE_CHECKS = (
+    "factual", "no_invention", "bengali", "orthography", "acronyms", "spelling",
+)
 
 
 def _j(v):
     return json.dumps(v, ensure_ascii=False)
+
+
+def build_revision_block(previous: dict | None, feedback: list[str]) -> str:
+    """Prompt addendum for a rewrite: previous draft plus the exact blocking issues."""
+    if not previous:
+        return ""
+    items = [str(f).strip() for f in (feedback or []) if str(f).strip()]
+    if not items:
+        return ""
+    payload = {
+        "headline": previous.get("headline") or "",
+        "dek": previous.get("dek") or "",
+        "body_paragraphs": previous.get("body_paragraphs") or [],
+    }
+    bullets = "\n".join(f"- {item}" for item in items)
+    return (
+        "\n\n<previous_rejected_draft>\n"
+        + _j(payload)
+        + "\n</previous_rejected_draft>\n"
+        + "<fix_these_issues>\n"
+        + bullets
+        + "\n</fix_these_issues>\n"
+        + "The previous draft was rejected for the issues above. Rewrite from the confirmed facts "
+        + "and fix every issue. Do not repeat rejected spellings, transliterations or invented details."
+    )
+
+
+def feedback_list(review: dict) -> list[str]:
+    """Reviewer feedback as clean strings, accepting a string or a list."""
+    raw = review.get("feedback") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    return [str(item).strip() for item in raw if str(item).strip()]
+
+
+def failed_checks(review: dict) -> list[str]:
+    checks = review.get("checks")
+    if not isinstance(checks, dict):
+        return list(_LANGUAGE_CHECKS)
+    return [key for key in _LANGUAGE_CHECKS if checks.get(key) is not True]
+
+
+def final_review_verdict(review: dict, gate: dict) -> str:
+    """Approve only when both the deterministic gate and the reviewer pass."""
+    verdict = str(review.get("verdict") or "needs_revision")
+    if verdict not in ("approved", "needs_revision", "rejected"):
+        verdict = "needs_revision"
+    if verdict == "rejected":
+        return "rejected"
+    if not gate.get("ok") or verdict != "approved" or failed_checks(review):
+        return "needs_revision"
+    return "approved"
 
 
 def run_write(conn, settings: Settings, story_id) -> dict:
@@ -81,6 +148,30 @@ def run_write(conn, settings: Settings, story_id) -> dict:
         raise LookupError(f"no verified report for story {story_id}")
 
     conn.execute("UPDATE stories SET status='writing_pending' WHERE id=%s", (story_id,))
+    prev = conn.execute(
+        """SELECT d.headline, d.dek, d.body_paragraphs, er.feedback
+           FROM content_drafts d
+           LEFT JOIN LATERAL (
+               SELECT feedback FROM editorial_reviews
+               WHERE draft_id = d.id ORDER BY created_at DESC LIMIT 1
+           ) er ON true
+           WHERE d.story_id = %s
+           ORDER BY d.version DESC LIMIT 1""",
+        (story_id,),
+    ).fetchone()
+    revision_block = ""
+    if prev:
+        feedback = prev["feedback"] or []
+        if isinstance(feedback, str):
+            feedback = [feedback]
+        revision_block = build_revision_block(
+            {
+                "headline": prev["headline"],
+                "dek": prev["dek"] or "",
+                "body_paragraphs": prev["body_paragraphs"],
+            },
+            list(feedback),
+        )
     meta: dict = {}
     draft = complete_json(
         settings,
@@ -95,6 +186,7 @@ def run_write(conn, settings: Settings, story_id) -> dict:
             official=_j(row["official_statements"]),
             unverified=_j(row["unverified"]),
             timeline=_j(row["timeline"]),
+            revision_block=revision_block,
         ),
         max_tokens=2200,
         story_id=str(story_id),
@@ -174,10 +266,15 @@ def run_review(conn, settings: Settings, draft_id) -> dict:
             "summary_english": row["summary_english"],
         },
     )
-    final_verdict = "approved" if gate["ok"] else "needs_revision"
-    feedback = list(review.get("feedback") or [])
+    final_verdict = final_review_verdict(review, gate)
+    feedback = feedback_list(review)
+    failed = failed_checks(review)
+    if failed:
+        feedback += [f"failed_check:{key}" for key in failed]
     if not gate["ok"]:
         feedback = gate["reasons"] + feedback
+    if final_verdict == "needs_revision" and not feedback:
+        feedback = ["draft did not pass review"]
 
     conn.execute(
         """INSERT INTO editorial_reviews (draft_id, verdict, feedback, checks, provider, model)
