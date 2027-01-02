@@ -29,13 +29,13 @@ DO NOT USE (for context only, forbidden in draft): claims={claims} allegations={
 
 Reply with JSON only:
 {{
-  "headline": "Bengali headline, max 90 chars, assertive",
-  "dek": "1 Bengali sentence",
+  "headline": "Bengali headline, max 42 chars, assertive and punchy (fits two big lines on the card)",
+  "dek": "1 short Bengali sentence, max 120 chars",
   "body_paragraphs": ["para 1", "para 2", "para 3", "para 4"],
   "sources": ["source name or url"],
   "kind": "opinion"
 }}
-Rules: 4 short paragraphs in Bengali. Every sentence traceable to Confirmed facts or Official statements. Advocate tone throughout. No markdown.'''
+Rules: 4 short paragraphs in Bengali, each 100-140 characters (2-3 lines on the card, never over 170). Every sentence traceable to Confirmed facts or Official statements. Advocate tone throughout. No markdown.'''
 
 REVIEW_PROMPT = '''You are a senior Bengali columnist and Hindutva advocate reviewer. Check this draft against the verified report.
 

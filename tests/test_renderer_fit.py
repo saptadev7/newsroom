@@ -1,49 +1,60 @@
-"""The card must never spill past 1350px, whatever the writer produced."""
+"""Card template contract: logo, fonts, source line, and browser auto-fit."""
 
 from __future__ import annotations
 
-from newsroom.renderer import TIERS, H, _est_height, _html, fit_body
+from newsroom.renderer import _html, card_paragraphs, source_label
 
 SHORT = ("সংক্ষিপ্ত শিরোনাম", "একটি ছোট ডেক।", ["একটি অনুচ্ছেদ।", "আরেকটি অনুচ্ছেদ।"])
-LONG_HEADLINE = "আহওয়ার ড্যাং জেলায় হনুমান মন্দিরে চরম অপমান, আর পুলিশ বলছে সবটাই মানসিক বিকার" * 2
-LONG_PARA = "পুলিশের উপ-সুপারিনটেনডেন্ট জানান, তদন্তে দেখা গেছে মূর্তিটি একটি মানসিকভাবে অসুস্থ ব্যক্তি ভেঙেছে। " * 6
 
 
-def test_short_card_keeps_every_paragraph_and_the_biggest_type():
-    tier, paras, truncated = fit_body(*SHORT)
-    assert tier == TIERS[0]
-    assert len(paras) == 2
-    assert truncated is False
+def test_card_paragraphs_prefers_body_and_tops_up_with_dek():
+    body = ["এক", "দুই", "তিন", "চার"]
+    assert card_paragraphs("ডেক", body) == body
+    assert card_paragraphs("ডেক", ["এক", "দুই"]) == ["ডেক", "এক", "দুই"]
+    assert card_paragraphs("", []) == []
 
 
-def test_long_card_fits_inside_the_frame():
-    body = [LONG_PARA] * 4
-    tier, paras, _ = fit_body(LONG_HEADLINE, LONG_PARA[:120], body)
-    assert _est_height(LONG_HEADLINE, LONG_PARA[:120], paras, tier) <= H
-
-
-def test_long_card_drops_paragraphs_rather_than_overflowing():
-    body = [LONG_PARA] * 4
-    _, paras, truncated = fit_body(LONG_HEADLINE, LONG_PARA[:120], body)
-    assert len(paras) < 4 or truncated
-
-
-def test_absurd_input_still_fits():
-    headline = "শিরোনাম " * 60
-    body = [LONG_PARA * 3]
-    tier, paras, truncated = fit_body(headline, LONG_PARA, body)
-    assert _est_height(headline, LONG_PARA, paras, tier) <= H
-    assert truncated is True
-
-
-def test_card_html_carries_the_brand_and_hides_overflow():
-    html = _html(*SHORT, "Test Source")
+def test_card_html_carries_logo_fonts_brand_and_hides_overflow():
+    html = _html(*SHORT, "https://opindia.com/story")
+    assert 'class="logo"' in html
+    assert "data:image/png;base64," in html
+    assert "@font-face" in html
     assert "HINDU WATCH" in html
     assert "overflow:hidden" in html
     assert "NEWSROOM" not in html
 
 
+def test_card_html_has_browser_autofit_script_and_template_layout():
+    html = _html(*SHORT, "https://opindia.com/story")
+    assert "document.fonts" in html
+    assert 'id="headline"' in html
+    assert 'id="body"' in html
+    assert "text-align:center" in html
+    assert "linear-gradient" not in html
+    assert "eyebrow" not in html
+
+
+def test_card_html_source_line_matches_template():
+    html = _html(*SHORT, "https://opindia.com/story")
+    assert "Source: OpIndia | https://opindia.com/story" in html
+    html2 = _html(*SHORT, "https://example.org/a")
+    assert "Source: Example | https://example.org/a" in html2
+
+
+def test_source_label_handles_bare_names():
+    assert source_label("OpIndia") == "Source: OpIndia"
+    assert source_label("") == "Source"
+
+
 def test_empty_body_is_handled():
-    tier, paras, _ = fit_body("শিরোনাম", "", [])
-    assert paras == []
-    assert tier == TIERS[0]
+    html = _html("শিরোনাম", "", [], "https://opindia.com/x")
+    assert "<h1" in html
+    assert "<p>" not in html
+    assert "Source: OpIndia" in html
+
+
+def test_html_escapes_content():
+    html = _html("<b>শিরোনাম</b>", "", ["a & b"], "https://opindia.com/<x>")
+    assert "&lt;b&gt;" in html
+    assert "a &amp; b" in html
+    assert "&lt;x&gt;" in html

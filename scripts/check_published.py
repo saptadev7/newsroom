@@ -1,6 +1,7 @@
+import sys
+
 from newsroom.config import get_settings
 from newsroom.db import connection
-import sys
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
