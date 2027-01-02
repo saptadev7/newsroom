@@ -90,6 +90,301 @@ export async function counts(): Promise<Record<string, number>> {
 }
 
 
+export type JobRow = {
+  id: string;
+  kind: string;
+  status: string;
+  attempts: number;
+  maxAttempts: number;
+  lockedBy: string | null;
+  lockedAt: string | null;
+  lastError: string | null;
+  runAfter: string;
+  createdAt: string;
+};
+
+export type StuckStory = {
+  id: string;
+  status: string;
+  title: string;
+  jobKind: string | null;
+  jobStatus: string | null;
+};
+
+export type DraftReview = {
+  id: string;
+  version: number;
+  status: string;
+  headline: string | null;
+  verdict: string | null;
+  feedback: string[];
+  checks: Record<string, unknown>;
+  reviewedAt: string | null;
+};
+
+export type Publication = {
+  storyId: string;
+  title: string;
+  mediaId: string;
+  provider: string;
+  publishedAt: string;
+};
+
+export type HealthIssue = {
+  kind: string;
+  message: string;
+};
+
+export type PipelineHealth = {
+  ok: boolean;
+  issues: HealthIssue[];
+  now: string;
+  tickWindowOpen: boolean;
+  nextTick: string | null;
+  jobsByStatus: Record<string, number>;
+  jobsByKind: Record<string, Record<string, number>>;
+  dueNow: Record<string, number>;
+  running: JobRow[];
+  staleRunning: JobRow[];
+  dead: Array<{ kind: string; lastError: string | null; updatedAt: string }>;
+  storiesByStatus: Record<string, number>;
+  stuck: StuckStory[];
+  drafts: DraftReview[];
+  publications: Publication[];
+  lastPublished: string | null;
+  workers: { worker: string; lastSeen: string; note: string }[];
+  staleWorkers: { worker: string; lastSeen: string; note: string }[];
+};
+
+type RawCount = { status: string; n: number };
+type RawJob = {
+  id: string;
+  kind: string;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  locked_by: string | null;
+  locked_at: string | null;
+  last_error: string | null;
+  run_after: string;
+  created_at: string;
+};
+type RawStuck = {
+  id: string;
+  status: string;
+  title: string;
+  jobkind: string | null;
+  jobstatus: string | null;
+};
+type RawDraft = {
+  id: string;
+  version: number;
+  status: string;
+  headline: string | null;
+  verdict: string | null;
+  feedback: unknown;
+  checks: unknown;
+  reviewed_at: string | null;
+};
+type RawPub = {
+  story_id: string;
+  title: string;
+  media_id: string;
+  provider: string;
+  published_at: string;
+};
+type RawWorker = { worker: string; last_seen: string; note: string | null };
+
+type AnyRow = Record<string, unknown>;
+
+function str(r: AnyRow, k: string): string | null {
+  const v = r[k];
+  return v == null ? null : String(v);
+}
+function num(r: AnyRow, k: string): number {
+  return Number(r[k] ?? 0);
+}
+
+export async function pipelineHealth(): Promise<PipelineHealth> {
+  const sql = db();
+  const now = new Date();
+
+  const [
+    jobsByStatusRows,
+    jobsByKindRows,
+    dueRows,
+    runningRows,
+    deadRows,
+    storyStatusRows,
+    stuckRows,
+    draftRows,
+    pubRows,
+    workerRows,
+  ] = await Promise.all([
+    sql`SELECT status, count(*)::int AS n FROM jobs GROUP BY status` as unknown as RawCount[],
+    sql`SELECT kind, status, count(*)::int AS n FROM jobs GROUP BY kind, status ORDER BY kind, status`,
+    sql`SELECT kind, count(*)::int AS n FROM jobs WHERE status = 'pending' AND run_after <= now() GROUP BY kind`,
+    sql`SELECT id, kind, status, attempts::int AS attempts, max_attempts::int AS maxAttempts,
+             locked_by AS "lockedBy", locked_at AS "lockedAt", last_error AS "lastError",
+             run_after AS "runAfter", created_at AS "createdAt"
+        FROM jobs WHERE status = 'running' ORDER BY locked_at ASC NULLS LAST LIMIT 10`,
+    sql`SELECT kind, last_error AS "lastError", updated_at AS "updatedAt"
+        FROM jobs WHERE status = 'dead' ORDER BY updated_at DESC LIMIT 8`,
+    sql`SELECT status, count(*)::int AS n FROM stories WHERE merged_into IS NULL GROUP BY status`,
+    sql`SELECT s.id, s.status, s.title,
+             j.kind AS "jobKind", j.status AS "jobStatus"
+        FROM stories s
+        LEFT JOIN jobs j ON j.payload->>'story_id' = s.id::text AND j.status IN ('pending','running')
+        WHERE s.status IN ('researching','writing_pending','editorial_review','revision_required')
+          AND j.id IS NULL
+        ORDER BY s.updated_at DESC LIMIT 10`,
+    sql`SELECT d.id, d.version::int AS version, d.status, d.headline,
+             r.verdict, r.feedback, r.checks, r.created_at AS "reviewedAt"
+        FROM content_drafts d
+        LEFT JOIN LATERAL (
+          SELECT * FROM editorial_reviews er
+          WHERE er.draft_id = d.id ORDER BY er.created_at DESC LIMIT 1
+        ) r ON true
+        ORDER BY d.created_at DESC LIMIT 10`,
+    sql`SELECT p.story_id AS "storyId", s.title, p.media_id AS "mediaId", p.provider,
+             p.published_at AS "publishedAt"
+        FROM publications p
+        JOIN stories s ON s.id = p.story_id
+        WHERE p.status = 'published'
+        ORDER BY p.published_at DESC LIMIT 5`,
+    sql`SELECT worker, last_seen AS "lastSeen", note FROM heartbeat ORDER BY last_seen DESC LIMIT 5`,
+  ]);
+
+  const jobsByStatus: Record<string, number> = {};
+  for (const r of jobsByStatusRows as Record<string, unknown>[]) {
+    jobsByStatus[String(r.status)] = Number(r.n);
+  }
+
+  const jobsByKind: Record<string, Record<string, number>> = {};
+  for (const r of jobsByKindRows as Record<string, unknown>[]) {
+    const k = String(r.kind);
+    const st = String(r.status);
+    if (!jobsByKind[k]) jobsByKind[k] = {};
+    jobsByKind[k][st] = Number(r.n);
+  }
+
+  const dueNow: Record<string, number> = {};
+  for (const r of dueRows as unknown as AnyRow[]) {
+    dueNow[str(r, "kind") ?? ""] = num(r, "n");
+  }
+
+  const toJob = (r: AnyRow): JobRow => ({
+    id: str(r, "id") ?? "",
+    kind: str(r, "kind") ?? "",
+    status: str(r, "status") ?? "",
+    attempts: num(r, "attempts"),
+    maxAttempts: num(r, "maxAttempts"),
+    lockedBy: str(r, "lockedBy"),
+    lockedAt: str(r, "lockedAt") ? new Date(str(r, "lockedAt")!).toISOString() : null,
+    lastError: str(r, "lastError"),
+    runAfter: new Date(str(r, "runAfter")!).toISOString(),
+    createdAt: new Date(str(r, "createdAt")!).toISOString(),
+  });
+
+  const running = (runningRows as unknown as AnyRow[]).map(toJob);
+  const fifteenMinAgo = new Date(now.getTime() - 15 * 60 * 1000);
+  const staleRunning = running.filter((j) =>
+    j.lockedAt && new Date(j.lockedAt) < fifteenMinAgo
+  );
+
+  const dead = (deadRows as unknown as AnyRow[]).map((r) => ({
+    kind: str(r, "kind") ?? "",
+    lastError: str(r, "lastError"),
+    updatedAt: new Date(str(r, "updatedAt")!).toISOString(),
+  }));
+
+  const storiesByStatus: Record<string, number> = {};
+  for (const r of storyStatusRows as unknown as AnyRow[]) {
+    storiesByStatus[str(r, "status") ?? ""] = num(r, "n");
+  }
+
+  const stuck: StuckStory[] = (stuckRows as unknown as AnyRow[]).map((r) => ({
+    id: str(r, "id") ?? "", status: str(r, "status") ?? "", title: str(r, "title") ?? "",
+    jobKind: str(r, "jobKind"), jobStatus: str(r, "jobStatus"),
+  }));
+
+  const drafts: DraftReview[] = (draftRows as unknown as AnyRow[]).map((r) => {
+    let feedback = r.feedback;
+    if (typeof feedback === "string") {
+      try { feedback = JSON.parse(feedback); } catch { feedback = []; }
+    }
+    let checks = r.checks;
+    if (typeof checks === "string") {
+      try { checks = JSON.parse(checks); } catch { checks = {}; }
+    }
+    const reviewedAtRaw = str(r, "reviewedAt");
+    return {
+      id: str(r, "id") ?? "", version: num(r, "version"), status: str(r, "status") ?? "",
+      headline: str(r, "headline"), verdict: str(r, "verdict"),
+      feedback: Array.isArray(feedback) ? feedback.map(String) : [],
+      checks: checks && typeof checks === "object" ? (checks as Record<string, unknown>) : {},
+      reviewedAt: reviewedAtRaw ? new Date(reviewedAtRaw).toISOString() : null,
+    };
+  });
+
+  const publications: Publication[] = (pubRows as unknown as AnyRow[]).map((r) => ({
+    storyId: str(r, "storyId") ?? "", title: str(r, "title") ?? "", mediaId: str(r, "mediaId") ?? "",
+    provider: str(r, "provider") ?? "", publishedAt: new Date(str(r, "publishedAt")!).toISOString(),
+  }));
+
+  const workers = (workerRows as unknown as AnyRow[]).map((w) => ({
+    worker: str(w, "worker") ?? "",
+    lastSeen: new Date(str(w, "lastSeen")!).toISOString(),
+    note: str(w, "note") ?? "",
+  }));
+
+  const fifteenMinAgoMs = now.getTime() - 15 * 60 * 1000;
+  const staleWorkers = workers.filter((w) =>
+    new Date(w.lastSeen).getTime() < fifteenMinAgoMs
+  );
+
+  // Tick window: 03:30-17:30 UTC, every 30 min.
+  const utc = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const tickWindowOpen = utc >= 3 * 60 + 30 && utc <= 17 * 60 + 30;
+  const nextMinute = Math.ceil(utc / 30) * 30;
+  const nextTick = nextMinute <= utc ? new Date(now.getTime() + (30 - (utc % 30)) * 60000)
+    : new Date(now.getTime() + (nextMinute - utc) * 60000);
+
+  const issues: HealthIssue[] = [];
+  if (staleWorkers.length) issues.push({ kind: "stale_workers", message: `${staleWorkers.length} stale worker heartbeat(s)` });
+  if (staleRunning.length) issues.push({ kind: "stale_jobs", message: `${staleRunning.length} job(s) running >15m (dead lease)` });
+  if (dead.length) issues.push({ kind: "dead_jobs", message: `${dead.length} dead job(s)` });
+  if (stuck.length) issues.push({ kind: "stuck_stories", message: `${stuck.length} story(ies) stuck with no live job` });
+  const failedDrafts = drafts.filter((d) => d.verdict === "needs_revision" || d.verdict === "rejected");
+  if (failedDrafts.length) issues.push({ kind: "failed_drafts", message: `${failedDrafts.length} draft(s) failed review/gate` });
+  const lastPub = publications[0]?.publishedAt;
+  if (lastPub) {
+    const pubAgeMin = (now.getTime() - new Date(lastPub).getTime()) / 60000;
+    if (pubAgeMin > 180) issues.push({ kind: "no_recent_card", message: `no card published in ${Math.round(pubAgeMin)} min` });
+  }
+
+  return {
+    ok: issues.length === 0,
+    issues,
+    now: now.toISOString(),
+    tickWindowOpen,
+    nextTick: nextTick.toISOString(),
+    jobsByStatus,
+    jobsByKind,
+    dueNow,
+    running,
+    staleRunning,
+    dead,
+    storiesByStatus,
+    stuck,
+    drafts,
+    publications,
+    lastPublished: lastPub ?? null,
+    workers,
+    staleWorkers,
+  };
+}
+
 export type StoryDetail = {
   story: StoryRow;
   draft: { id: string; version: number; headline: string; dek: string | null; body: string[]; status: string } | null;
