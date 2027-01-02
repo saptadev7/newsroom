@@ -87,34 +87,69 @@ def extract_text(html: str) -> str:
 def fetch_article(url: str, settings: Settings | None = None, conn=None) -> tuple[str, str]:
     """Return (final publisher url, article text). Resolves Google News stubs.
 
-    Plain HTTP comes first because it is free. When a publisher blocks the
-    request or answers with an empty shell, the optional Agent Reach reader is
-    asked for clean Markdown, subject to its own daily cap.
+    Plain HTTP comes first because it is free. Indian publishers often 403 a
+    datacenter UA, so we retry once with a fuller browser header set. When the
+    publisher still blocks us, the optional Agent Reach reader is asked for
+    clean Markdown, subject to its own daily cap. Playwright is the last resort
+    (only when `settings.fetcher == 'playwright'` and Chromium is installed).
     """
     final = url
     text = ""
     failure: Exception | None = None
-    try:
-        r = httpx.get(
-            url,
-            follow_redirects=True,
-            timeout=40.0,
-            headers={'User-Agent': UA, 'Accept-Language': 'en,bn;q=0.9'},
-        )
-        r.raise_for_status()
-        final = str(r.url)
-        if 'news.google.com' in final:
-            raise RuntimeError('google news link did not resolve to a publisher')
-        text = extract_text(r.text)
-    except (httpx.HTTPError, RuntimeError) as exc:
-        failure = exc
 
+    base_headers = {
+        'User-Agent': UA,
+        'Accept-Language': 'en,bn;q=0.9',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Referer': 'https://www.google.com/',
+    }
+
+    for attempt in range(2):
+        try:
+            headers = dict(base_headers)
+            if attempt == 1:
+                # Second try: look more like a returning visitor.
+                headers['Accept-Language'] = 'en-IN,en;q=0.9,bn-IN;q=0.8,bn;q=0.7'
+                headers['Cache-Control'] = 'max-age=0'
+            r = httpx.get(
+                url,
+                follow_redirects=True,
+                timeout=40.0,
+                headers=headers,
+            )
+            r.raise_for_status()
+            final = str(r.url)
+            if 'news.google.com' in final:
+                raise RuntimeError('google news link did not resolve to a publisher')
+            text = extract_text(r.text)
+            if text:
+                failure = None
+                break
+        except (httpx.HTTPError, RuntimeError) as exc:
+            failure = exc
+
+    # Publisher blocked or returned an empty shell: fall back to Agent Reach,
+    # which reads the page through its own infrastructure and returns clean text.
     if settings is not None and len(text) < 400:
         from .agent_reach import read_url
 
         fallback = read_url(conn, settings, url)
         if fallback and len(fallback) > len(text):
             return final, fallback
+
+    # Last resort: a real Chromium render, only when explicitly configured.
+    if settings is not None and not text and settings.fetcher == 'playwright':
+        from .fetchers import make_fetcher
+
+        try:
+            browser = make_fetcher('playwright')
+            html = browser.get(url, timeout=45.0)
+            text = extract_text(html)
+            final = url
+            failure = None
+        except Exception as exc:  # playwright not installed or page failed
+            if failure is None:
+                failure = exc
 
     if failure is not None and not text:
         raise failure
@@ -123,6 +158,40 @@ def fetch_article(url: str, settings: Settings | None = None, conn=None) -> tupl
 
 def _as_list(value) -> list:
     return value if isinstance(value, list) else []
+
+
+def _mark_source_healthy(conn, source_id) -> None:
+    """A successful fetch resets the source's failure count."""
+    if not source_id:
+        return
+    try:
+        conn.execute(
+            """UPDATE sources SET consecutive_failures = 0
+               WHERE id = %s AND consecutive_failures <> 0""",
+            (source_id,),
+        )
+    except Exception:  # health tracking must never break research
+        pass
+
+
+def _mark_source_unhealthy(conn, source_id) -> None:
+    """Increment consecutive failures; disable the source after three in a row."""
+    if not source_id:
+        return
+    try:
+        row = conn.execute(
+            """UPDATE sources
+               SET consecutive_failures = consecutive_failures + 1
+               WHERE id = %s
+               RETURNING consecutive_failures, active""",
+            (source_id,),
+        ).fetchone()
+        if row and row['consecutive_failures'] >= 3 and row['active']:
+            conn.execute(
+                "UPDATE sources SET active = false WHERE id = %s", (source_id,)
+            )
+    except Exception:  # health tracking must never break research
+        pass
 
 
 def _adjudicate_duplicate(
@@ -186,7 +255,12 @@ def run_research(conn, settings: Settings, story_id) -> dict:
     conn.execute("UPDATE stories SET status = 'researching' WHERE id = %s", (story_id,))
 
     meta: dict = {}
-    final_url, text = fetch_article(story['canonical_url'], settings, conn)
+    try:
+        final_url, text = fetch_article(story['canonical_url'], settings, conn)
+        _mark_source_healthy(conn, story['source_id'])
+    except Exception:
+        _mark_source_unhealthy(conn, story['source_id'])
+        raise
     if len(text) < 400:
         raise RuntimeError(f'article text too short ({len(text)} chars) to research')
 

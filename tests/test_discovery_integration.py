@@ -47,8 +47,8 @@ def test_same_url_is_stored_once(conn):
     source = _source(conn, uuid.uuid4().hex)
     item = {"url": f"https://a.example/{uuid.uuid4().hex}", "title": "Story one Ram Mandir"}
     try:
-        assert store_item(conn, source, item) is True
-        assert store_item(conn, source, item) is False
+        assert store_item(conn, source, item) == "new"
+        assert store_item(conn, source, item) == "duplicate"
         n = conn.execute(
             "SELECT count(*) AS n FROM stories WHERE canonical_url = %s",
             (item["url"],),
@@ -65,8 +65,8 @@ def test_tracking_parameters_do_not_create_a_second_story(conn):
     first = {"url": base, "title": "Same headline Ram Mandir"}
     second = {"url": base + "?utm_source=twitter", "title": "Same headline Ram Mandir"}
     try:
-        assert store_item(conn, source, first) is True
-        assert store_item(conn, source, second) is False
+        assert store_item(conn, source, first) == "new"
+        assert store_item(conn, source, second) == "duplicate"
     finally:
         conn.execute("DELETE FROM stories WHERE canonical_url = %s", (base,))
         conn.execute("DELETE FROM sources WHERE name = %s", (source["name"],))
@@ -79,8 +79,8 @@ def test_same_headline_different_url_is_a_duplicate(conn):
     a = {"url": f"https://c.example/{token}/a", "title": title}
     b = {"url": f"https://c.example/{token}/b", "title": title}
     try:
-        assert store_item(conn, source, a) is True
-        assert store_item(conn, source, b) is False
+        assert store_item(conn, source, a) == "new"
+        assert store_item(conn, source, b) == "duplicate"
     finally:
         conn.execute("DELETE FROM stories WHERE title_hash = (SELECT title_hash FROM stories WHERE canonical_url = %s)", (a["url"],))
         conn.execute("DELETE FROM sources WHERE name = %s", (source["name"],))
