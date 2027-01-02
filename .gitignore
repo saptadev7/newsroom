@@ -9,6 +9,7 @@ __pycache__/
 media/
 *.png
 !docs/**/*.png
+!assets/**/*.png
 .venv-wsl/
 # Next.js dashboard
 apps/web/.next/
