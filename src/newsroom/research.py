@@ -238,7 +238,9 @@ def _adjudicate_duplicate(
 
 def run_research(conn, settings: Settings, story_id) -> dict:
     story = conn.execute(
-        'SELECT id, canonical_url, title, category FROM stories WHERE id = %s', (story_id,)
+        """SELECT id, canonical_url, title, category, source_id
+           FROM stories WHERE id = %s""",
+        (story_id,),
     ).fetchone()
     if not story:
         # Story was archived or removed after this job was queued: obsolete, not a failure.
