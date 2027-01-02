@@ -58,8 +58,8 @@ def _is_quota(status: int, body: str) -> bool:
 TRANSIENT_STATUS = frozenset({408, 500, 502, 503, 504})
 
 
-class TransientError(QuotaError):
-    """A provider is down or overloaded; parking is the correct response."""
+class TransientError(LLMError):
+    """A provider is down or overloaded (5xx); try the next provider instead of parking."""
 
 
 def _clean(text: str) -> str:
@@ -262,21 +262,25 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
                 meta["model"] = model
             return parsed
         except (LLMError, json.JSONDecodeError, httpx.HTTPError) as exc:
-            if isinstance(exc, QuotaError):
+            if isinstance(exc, TransientError):
+                # Transient outage: try the next provider, don't park.
+                pass
+            elif isinstance(exc, QuotaError):
                 quota_hits += 1
                 any_quota = True
             latency_ms = int((datetime.datetime.now() - start).total_seconds() * 1000)
             errors.append(f"{provider}:{type(exc).__name__}:{exc}"[:150])
-            latency_ms_ = int((datetime.datetime.now() - start).total_seconds() * 1000)
-            err_str = f"{type(exc).__name__}: {exc}"[:120]
-            _record(settings, task, story_id, provider, model, None, None, latency_ms_, err_str)
+            _record(
+                settings, task, story_id, provider, model, None, None,
+                latency_ms, str(exc)[:500],
+            )
 
-    # Every provider was merely rate-limited/quota-exhausted: park, do not burn attempts.
+    # Every provider was rate-limited/quota-exhausted: park, do not burn attempts.
     if attempts and quota_hits == attempts:
         raise QuotaError("; ".join(errors))
-    # At least one provider hit quota: park rather than burn attempts on a
-    # provider-side limit that will reset on the next tick.
+    # Some provider hit quota while others failed differently: park anyway, the
+    # job will be retried on the next tick when budgets may have reset.
     if attempts and any_quota:
         raise QuotaError("; ".join(errors))
-    # All providers exhausted — raise so the caller can park the job.
+    # All providers exhausted with non-quota errors: raise so the job is retried.
     raise LLMError("; ".join(errors) or "no provider configured")
