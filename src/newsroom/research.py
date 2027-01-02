@@ -469,16 +469,27 @@ def run_research(conn, settings: Settings, story_id) -> dict:
         c for c in _as_list(report.get('claims')) if isinstance(c, dict) and c.get('claim')
     ][:8]
     if claims:
-        verdicts = complete_json(
-            settings,
-            'verify',
-            VERIFY_PROMPT.format(
-                text=text,
-                claims=json.dumps([c['claim'] for c in claims], ensure_ascii=False),
-            ),
-            max_tokens=2048,
-            story_id=str(story_id),
-        )
+        # Skip verification when there are too few confirmed facts — there's
+        # little to cross-check and it saves an LLM call on thin stories.
+        confirmed_facts = _as_list(report.get('confirmed_facts'))
+        if len(confirmed_facts) < 3:
+            verdicts = {
+                "claims": [
+                    {"claim": c['claim'], "status": "unconfirmed", "reason": "thin report"}
+                    for c in claims
+                ]
+            }
+        else:
+            verdicts = complete_json(
+                settings,
+                'verify',
+                VERIFY_PROMPT.format(
+                    text=text,
+                    claims=json.dumps([c['claim'] for c in claims], ensure_ascii=False),
+                ),
+                max_tokens=2048,
+                story_id=str(story_id),
+            )
         verdict_list = verdicts if isinstance(verdicts, list) else verdicts.get('claims')
         by_claim = {
             str(v.get('claim', '')).strip(): v
