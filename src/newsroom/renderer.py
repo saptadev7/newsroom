@@ -18,6 +18,9 @@ from functools import cache
 from pathlib import Path
 from urllib.parse import urlparse
 
+from PIL import Image, ImageDraw, ImageFont
+from PIL.ImageFont import FreeTypeFont
+
 from .config import Settings
 from .db import enqueue
 
@@ -342,6 +345,109 @@ def render_html_to_png(html: str, out: Path) -> Path:
         if proc.returncode != 0 or not out.exists():
             raise RuntimeError(f"render failed: {(stderr or stdout)[-400:]}")
     return out
+
+
+def render_card_pillow(
+    headline: str,
+    dek: str | None,
+    body_paragraphs: list[str],
+    source_url: str,
+    out: Path,
+) -> Path:
+    """Render a card to PNG using Pillow (no browser needed).
+
+    Fallback renderer used when Edge/Chromium is unavailable or hangs.
+    Layout mirrors the HTML template: white background, logo top-center,
+    red bold centered headline, centered black body paragraphs, thin grey
+    rule + source footer.
+    """
+    W, H = 1080, 1350
+    PAD_X = 54
+    BG = (255, 255, 255)
+    HEADLINE_COLOR = (170, 2, 1)  # #AA0201
+    BODY_COLOR = (0, 0, 0)
+    FOOTER_COLOR = (70, 70, 70)
+    RULE_COLOR = (215, 215, 215)
+
+    img = Image.new("RGB", (W, H), BG)
+    draw = ImageDraw.Draw(img)
+
+    def font(path: str, size: int) -> ImageFont.FreeTypeFont:
+        try:
+            return ImageFont.truetype(path, size)
+        except Exception:
+            return ImageFont.load_default()
+
+    headline_font = font("assets/fonts/NotoSerifBengali.ttf", 100)
+    body_font = font("assets/fonts/NotoSansBengali.ttf", 38)
+    footer_font = font("assets/fonts/NotoSansBengali.ttf", 24)
+
+    # Logo top-center
+    try:
+        logo = Image.open("assets/logo.png").convert("RGBA")
+        logo.thumbnail((W - 2 * PAD_X, LOGO_H), Image.LANCZOS)
+        logo_x = (W - logo.width) // 2
+        logo_y = 22
+        img.paste(logo, (logo_x, logo_y), logo)
+    except Exception:
+        pass
+
+    y = LOGO_H + 44
+
+    # Headline - centered, may wrap
+    headline_lines = _wrap_text(draw, headline, headline_font, CONTENT_W)
+    for line in headline_lines:
+        bbox = draw.textbbox((0, 0), line, font=headline_font)
+        line_w = bbox[2] - bbox[0]
+        line_h = bbox[3] - bbox[1]
+        draw.text(((W - line_w) / 2, y), line, font=headline_font, fill=HEADLINE_COLOR)
+        y += line_h + 8
+
+    y += 12
+
+    # Body paragraphs - centered
+    for para in body_paragraphs:
+        para_lines = _wrap_text(draw, para, body_font, CONTENT_W)
+        for line in para_lines:
+            bbox = draw.textbbox((0, 0), line, font=body_font)
+            line_w = bbox[2] - bbox[0]
+            line_h = bbox[3] - bbox[1]
+            draw.text(((W - line_w) / 2, y), line, font=body_font, fill=BODY_COLOR)
+            y += line_h + 8
+        y += 12
+
+    # Rule + source footer
+    rule_y = H - 80
+    draw.line([(PAD_X, rule_y), (W - PAD_X, rule_y)], fill=RULE_COLOR, width=2)
+
+    footer_text = f"Source: {source_url}"
+    bbox = draw.textbbox((0, 0), footer_text, font=footer_font)
+    footer_w = bbox[2] - bbox[0]
+    draw.text(((W - footer_w) / 2, rule_y + 14), footer_text, font=footer_font, fill=FOOTER_COLOR)
+
+    img.save(out, "PNG")
+    return out
+
+
+def _wrap_text(
+    draw: ImageDraw.Draw, text: str, font: FreeTypeFont, max_w: int
+) -> list[str]:
+    """Wrap text to fit within max_w pixels."""
+    words = text.split()
+    if not words:
+        return [""]
+    lines = []
+    current = words[0]
+    for word in words[1:]:
+        test = current + " " + word
+        bbox = draw.textbbox((0, 0), test, font=font)
+        if bbox[2] - bbox[0] <= max_w:
+            current = test
+        else:
+            lines.append(current)
+            current = word
+    lines.append(current)
+    return lines
 
 
 def upload_render(path: Path, key: str, settings: Settings) -> str | None:

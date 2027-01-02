@@ -12,6 +12,7 @@ dependencies = [
   "psutil>=5.9",
   "selectolax>=0.3.21",
   "python-dateutil>=2.9",
+  "Pillow>=10.0",
 ]
 
 [project.optional-dependencies]
@@ -45,3 +46,9 @@ select = ["E", "F", "I", "UP", "B"]
 "scripts/*" = ["E501"]
 "src/newsroom/default_sources.py" = ["E501"]
 "src/newsroom/writing.py" = ["E501"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
