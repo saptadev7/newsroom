@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     # A feed offers everything it has; the newsroom only takes the newest few.
     # Research costs model calls, and a free tier cannot absorb 150 stories.
     max_items_per_source: int = 20
-    publish_enabled: bool = False
+    publish_enabled: bool = True
     publish_provider: str = "telegram"  # telegram | instagram
 
     telegram_bot_token: str = ""

@@ -41,6 +41,12 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
     if row["status"] not in ("approved", "image_generated", "awaiting_approval"):
         raise PublishError(f"story status {row['status']} is not publishable")
 
+    if not settings.publish_enabled:
+        conn.execute(
+            "UPDATE stories SET status='publishing_blocked' WHERE id=%s", (story_id,)
+        )
+        raise PublishError("publish_enabled is off; story set to publishing_blocked")
+
     from .gate import evaluate_gate
 
     gate = evaluate_gate(

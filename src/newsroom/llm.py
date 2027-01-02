@@ -224,6 +224,7 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
     errors: list[str] = []
     attempts = 0
     quota_hits = 0
+    any_quota = False
     deadline = datetime.datetime.now() + datetime.timedelta(seconds=CHAIN_BUDGET_SECONDS)
     for provider, model in chain:
         if datetime.datetime.now() > deadline:
@@ -248,6 +249,7 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
         except (LLMError, json.JSONDecodeError, httpx.HTTPError) as exc:
             if isinstance(exc, QuotaError):
                 quota_hits += 1
+                any_quota = True
             latency_ms = int((datetime.datetime.now() - start).total_seconds() * 1000)
             errors.append(f"{provider}:{type(exc).__name__}:{exc}"[:150])
             latency_ms_ = int((datetime.datetime.now() - start).total_seconds() * 1000)
@@ -256,6 +258,10 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
 
     # Every provider was merely rate-limited/quota-exhausted: park, do not burn attempts.
     if attempts and quota_hits == attempts:
+        raise QuotaError("; ".join(errors))
+    # At least one provider hit quota: park rather than burn attempts on a
+    # provider-side limit that will reset on the next tick.
+    if attempts and any_quota:
         raise QuotaError("; ".join(errors))
     # All providers exhausted — raise so the caller can park the job.
     raise LLMError("; ".join(errors) or "no provider configured")

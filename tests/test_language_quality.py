@@ -8,6 +8,10 @@ from newsroom.writing import (
 )
 
 
+class _Settings:
+    publish_enabled = True
+
+
 class _Cursor:
     def __init__(self, row):
         self._row = row
@@ -105,7 +109,7 @@ def test_publish_blocks_draft_that_fails_language_gate():
         "path": None,
     }
     conn = _Conn(row)
-    result = run_publish(conn, settings=None, story_id="story-1")
+    result = run_publish(conn, _Settings(), story_id="story-1")
     assert result["blocked"] == "language_gate"
     assert "bad_spelling:হনুমভজন→হনুমান ভজন" in result["reasons"]
     assert "bad_transliteration:এনএইচআরসি→NHRC" in result["reasons"]
