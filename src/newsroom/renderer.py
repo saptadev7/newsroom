@@ -27,6 +27,41 @@ CONTENT_W = W - 2 * PAD_X
 LOGO_H = 169
 BRAND = "HINDU WATCH"
 
+# The Edge renderer spawns child processes that can outlive the parent. On
+# timeout we kill the whole process tree so hung renders don't pile up.
+RENDER_TIMEOUT_SECONDS = 100
+
+
+def _kill_process_tree(pid: int) -> None:
+    """Best-effort kill of a process and all its descendants (Windows)."""
+    try:
+        import psutil
+
+        try:
+            parent = psutil.Process(pid)
+        except psutil.NoSuchProcess:
+            return
+        children = parent.children(recursive=True)
+        for child in children:
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
+        try:
+            parent.kill()
+        except psutil.NoSuchProcess:
+            pass
+    except Exception:
+        # psutil may not be installed; fall back to taskkill.
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                timeout=10,
+            )
+        except Exception:
+            pass
+
 
 def card_paragraphs(dek: str, body: list[str]) -> list[str]:
     """Choose the centered paragraphs for the card, preferring the writer's body.
@@ -288,9 +323,19 @@ def render_html_to_png(html: str, out: Path) -> Path:
             "--force-device-scale-factor=1",
             html_path.as_uri(),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        proc = subprocess.Popen(cmd, capture_output=True, text=True)
+        stdout = stderr = ""
+        try:
+            stdout, stderr = proc.communicate(timeout=RENDER_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            _kill_process_tree(proc.pid)
+            proc.communicate()
+            raise RuntimeError(
+                f"render timed out after {RENDER_TIMEOUT_SECONDS}s; Edge process tree killed"
+            ) from None
         if proc.returncode != 0 or not out.exists():
-            raise RuntimeError(f"render failed: {(proc.stderr or proc.stdout)[-400:]}")
+            raise RuntimeError(f"render failed: {(stderr or stdout)[-400:]}")
     return out
 
 
