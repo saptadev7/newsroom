@@ -9,6 +9,9 @@ from __future__ import annotations
 import httpx
 
 from .config import Settings
+from .research import (
+    _topic_duplicate_check,
+)
 
 
 class PublishError(RuntimeError):
@@ -46,6 +49,24 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
             "UPDATE stories SET status='publishing_blocked' WHERE id=%s", (story_id,)
         )
         raise PublishError("publish_enabled is off; story set to publishing_blocked")
+
+    # Pre-publish duplicate check: if a card on the same topic was already sent
+    # in the last 2 days, archive instead of posting a duplicate card.
+    dup_of = _topic_duplicate_check(
+        conn, settings, story_id, row["headline"],
+        row["confirmed_facts"], row["official_statements"],
+    )
+    if dup_of:
+        conn.execute(
+            """UPDATE stories SET status = 'archived', relevance_score = 0
+               WHERE id = %s""",
+            (story_id,),
+        )
+        return {
+            "skipped": "duplicate event",
+            "duplicate_of": dup_of,
+            "story_id": str(story_id),
+        }
 
     from .gate import evaluate_gate
 

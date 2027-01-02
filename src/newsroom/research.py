@@ -8,6 +8,7 @@ is untrusted input and is passed as delimited data, never as instructions.
 from __future__ import annotations
 
 import json
+import re
 
 import httpx
 from selectolax.lexbor import LexborHTMLParser
@@ -158,6 +159,73 @@ def fetch_article(url: str, settings: Settings | None = None, conn=None) -> tupl
 
 def _as_list(value) -> list:
     return value if isinstance(value, list) else []
+
+
+_TOPIC_STOP = frozenset({
+    "the", "and", "or", "but", "in", "on", "at", "to", "for", "of", "a", "an",
+    "is", "are", "was", "were", "be", "been", "has", "have", "had", "that",
+    "this", "it", "its", "says", "said", "news", "row", "after", "over",
+    "into", "from", "by", "with", "as", "if", "then", "when", "govt",
+    "government", "minister", "suspends",
+})
+
+
+def _topic_terms(text: str) -> set[str]:
+    """Extract significant topic terms: proper nouns + key content words."""
+    if not text:
+        return set()
+    proper = set(re.findall(r"\b[A-Z][a-zA-Z]+(?:\.[a-zA-Z]+)?\b", text))
+    words = set(
+        w.lower()
+        for w in re.findall(r"\b[a-zA-Z]{4,}\b", text)
+        if w.lower() not in _TOPIC_STOP
+    )
+    return proper | words
+
+
+def _topic_duplicate_check(
+    conn, settings: Settings, story_id: str, headline: str,
+    confirmed_facts, official_statements,
+) -> str | None:
+    """Return the id of a recently published card covering the same topic, or None.
+
+    Compares headline + facts topic terms against recently published cards.
+    When 2+ topic terms overlap, asks the LLM adjudicator whether this is the
+    same news or a genuine new update.
+    """
+    new_terms = _topic_terms(
+        headline + " " + str(confirmed_facts or []) + " " + str(official_statements or [])
+    )
+    if not new_terms:
+        return None
+
+    recent = conn.execute(
+        """SELECT s.id, s.title, r.confirmed_facts, r.official_statements
+           FROM stories s
+           JOIN research_reports r ON r.story_id = s.id
+           JOIN publications p ON p.story_id = s.id AND p.status = 'published'
+           WHERE p.published_at >= now() - interval '2 days'
+             AND s.id <> %s""",
+        (story_id,),
+    ).fetchall()
+
+    new_facts = set(_as_list(confirmed_facts))
+    for row in recent:
+        old_terms = _topic_terms(
+            row["title"] + " " + str(row["confirmed_facts"]) + " " + str(row["official_statements"])
+        )
+        if not old_terms:
+            continue
+        if len(new_terms & old_terms) < 2:
+            continue
+        # Same topic family — ask the adjudicator.
+        decision = _adjudicate_duplicate(
+            settings, headline, new_facts,
+            [{"title": row["title"], "confirmed_facts": row["confirmed_facts"]}],
+        )
+        if decision == "duplicate":
+            return str(row["id"])
+    return None
 
 
 def _mark_source_healthy(conn, source_id) -> None:
