@@ -288,7 +288,7 @@ def render_html_to_png(html: str, out: Path) -> Path:
             "--force-device-scale-factor=1",
             html_path.as_uri(),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if proc.returncode != 0 or not out.exists():
             raise RuntimeError(f"render failed: {(proc.stderr or proc.stdout)[-400:]}")
     return out
