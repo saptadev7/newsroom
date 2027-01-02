@@ -26,6 +26,7 @@ from .db import (
     finish_job,
     heartbeat,
     migrate,
+    prune_retention,
     requeue_stale,
     reset_orphan_story_status,
 )
@@ -274,6 +275,12 @@ def _cmd_tick(args) -> int:
         emit({"requeued_stale": requeued})
     if revived:
         emit({"revived_orphan_stories": len(revived)})
+
+    # Prune old operational rows so tables don't grow forever.
+    with connection(settings) as conn:
+        pruned = prune_retention(conn)
+    if any(pruned.values()):
+        emit({"pruned_retention": pruned})
 
     # Each stage enqueues the next one (research -> write -> review -> render ->
     # publish). Claiming only once per tick means a single story takes five

@@ -219,3 +219,27 @@ def enqueue(conn: psycopg.Connection, kind: str, payload: dict | None = None,
         (kind, psycopg.types.json.Jsonb(payload or {}), dedupe_key, priority, *run_after_params),
     ).fetchone()
     return row is not None
+
+
+def prune_retention(conn) -> dict:
+    """Delete old operational rows so tables don't grow forever.
+
+    Core data (stories, drafts, reports, publications) is kept indefinitely.
+    Jobs older than 7 days, agent_runs older than 90 days, and Agent Reach
+    usage older than 30 days are removed. Returns counts of deleted rows.
+    """
+    deleted = {}
+    deleted["jobs"] = conn.execute(
+        """DELETE FROM jobs
+           WHERE status IN ('done', 'dead')
+             AND updated_at < now() - interval '7 days'"""
+    ).rowcount
+    deleted["agent_runs"] = conn.execute(
+        """DELETE FROM agent_runs
+           WHERE finished_at < now() - interval '90 days'"""
+    ).rowcount
+    deleted["agent_reach_usage"] = conn.execute(
+        """DELETE FROM agent_reach_usage
+           WHERE created_at < now() - interval '30 days'"""
+    ).rowcount
+    return deleted
