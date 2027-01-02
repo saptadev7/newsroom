@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     max_items_per_source: int = 20
     publish_enabled: bool = True
     publish_provider: str = "telegram"  # telegram | instagram
+    # Ticks run every 30 min, but cards only publish once per hour.
+    publish_interval_minutes: int = 60
 
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""

@@ -6,6 +6,7 @@ Used identically by a developer on Windows and by the GitHub Actions tick.
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime
 import json
 import sys
@@ -26,6 +27,35 @@ from .db import (
     reset_orphan_story_status,
 )
 from .handlers import HANDLERS
+
+# Only one tick may run at a time across the Windows task, GitHub Actions and
+# the Cloudflare cron. The lock lives on a session held for the process's life,
+# so it releases automatically when the tick exits or is killed.
+TICK_LOCK_KEY = 918273645
+_TICK_LOCK_CONN = None
+
+# Stages that spend a model call. Render and publish are free, so a drain may
+# keep running them after the LLM budget is spent.
+LLM_KINDS = frozenset({"research", "write", "review", "verify"})
+
+
+def _acquire_tick_lock(settings) -> bool:
+    """Take the global tick lock, or return False if another tick holds it."""
+    global _TICK_LOCK_CONN
+    _TICK_LOCK_CONN = connection(settings).__enter__()
+    row = _TICK_LOCK_CONN.execute(
+        "SELECT pg_try_advisory_lock(%s) AS ok", (TICK_LOCK_KEY,)
+    ).fetchone()
+    ok = bool(row and row["ok"])
+    if ok:
+        # Always release the lock when the process exits, even if killed.
+        atexit.register(
+            _TICK_LOCK_CONN.execute,
+            "SELECT pg_advisory_unlock(%s)",
+            (TICK_LOCK_KEY,),
+        )
+    return ok
+
 
 
 def _cmd_migrate(_args) -> int:
@@ -187,15 +217,18 @@ def _cmd_enqueue(args) -> int:
 def _cmd_tick(args) -> int:
     """One work cycle: recover leases, claim due jobs, run them, exit.
 
-    This is the only thing that runs in production: every 2 hours between 09:00
-    and 23:00, from a scheduled task. It is deliberately short-lived: a cancelled
-    run loses nothing, because every story's progress is a row status, not
-    process memory. Everything it decides is written to logs/tick-YYYYMMDD.log,
-    so an overnight failure leaves a trace.
+    This is the only thing that runs in production: every 30 minutes between
+    09:00 and 23:00, from a scheduled task. It is deliberately short-lived: a
+    cancelled run loses nothing, because every story's progress is a row status,
+    not process memory. Everything it decides is written to
+    logs/tick-YYYYMMDD.log, so an overnight failure leaves a trace.
     """
     settings = get_settings()
     ran = 0
     failed = 0
+    llm_used = 0
+    llm_budget = max(0, int(getattr(args, "llm_budget", 12)))
+    quota_hit = False
 
     log_dir = Path("logs")
     log_dir.mkdir(exist_ok=True)
@@ -211,6 +244,10 @@ def _cmd_tick(args) -> int:
             pass  # logging must never stop the pipeline
 
     emit({"tick": "start", "worker": settings.worker_id, "note": args.note or "tick"})
+
+    if not _acquire_tick_lock(settings):
+        emit({"tick": "skipped", "reason": "another tick is running"})
+        return 0
 
     if not args.no_discover:
         from .discovery import run_discovery
@@ -237,6 +274,12 @@ def _cmd_tick(args) -> int:
     total_claimed = 0
     passes = max(1, int(getattr(args, "passes", 6)))
     for _pass_no in range(passes):
+        # Stop spending when the LLM budget is exhausted for this tick. Render
+        # and publish are free, but an empty queue means nothing to render or
+        # publish anyway.
+        if llm_used >= llm_budget:
+            emit({"tick": "llm_budget_exhausted", "budget": llm_budget})
+            break
         with connection(settings) as conn:
             jobs = claim_jobs(conn, settings.worker_id, args.limit)
         if not jobs:
@@ -253,9 +296,12 @@ def _cmd_tick(args) -> int:
                     finish_job(conn, job["id"])
                     ran += 1
                     emit({"job": str(job["id"]), "kind": job["kind"], "status": "done"})
+                    if job["kind"] in LLM_KINDS:
+                        llm_used += 1
                 except Exception as exc:  # noqa: BLE001 - a bad story must not stop the tick
                     from .llm import QuotaError
                     if isinstance(exc, QuotaError):
+                        quota_hit = True
                         # Park, don't burn attempts. Provider budget resets later, and
                         # the job must stay 'pending' so the next tick can claim it.
                         conn.execute(
@@ -265,6 +311,14 @@ def _cmd_tick(args) -> int:
                             (settings.quota_park_seconds, f"parked(quota): {exc}"[:500], job["id"]),
                         )
                         emit({"job": str(job["id"]), "kind": job["kind"], "status": "parked"})
+                        # A provider said 429/503: don't keep burning the LLM budget
+                        # or hammering the provider in this same tick.
+                        if llm_used >= llm_budget:
+                            emit({"tick": "llm_budget_exhausted", "budget": llm_budget})
+                            break
+                        quota_hit = True
+                        # break the inner loop so we stop claiming on this pass;
+                        # the outer loop will stop on the next quota hit anyway.
                         continue
                     failed += 1
                     # The connection autocommits, so there is no aborted transaction
@@ -280,6 +334,8 @@ def _cmd_tick(args) -> int:
                     )
                     if args.verbose:
                         traceback.print_exc()
+        if quota_hit and llm_used >= llm_budget:
+            break
 
     emit({"claimed": total_claimed, "ok": ran, "failed": failed})
 
@@ -315,6 +371,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=6,
         help="drain up to N batches in this tick so a story can finish end-to-end",
+    )
+    tick.add_argument(
+        "--llm-budget",
+        type=int,
+        default=12,
+        help="max LLM-calling jobs (research/write/review/verify) per tick",
     )
     tick.add_argument("--note", default="")
     tick.add_argument("-v", "--verbose", action="store_true")

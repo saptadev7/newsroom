@@ -323,7 +323,12 @@ def render_html_to_png(html: str, out: Path) -> Path:
             "--force-device-scale-factor=1",
             html_path.as_uri(),
         ]
-        proc = subprocess.Popen(cmd, capture_output=True, text=True)
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+        )
         stdout = stderr = ""
         try:
             stdout, stderr = proc.communicate(timeout=RENDER_TIMEOUT_SECONDS)

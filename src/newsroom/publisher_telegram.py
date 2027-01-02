@@ -7,6 +7,7 @@ job fails with a clear error and is parked for retry - never silently posts.
 
 from __future__ import annotations
 
+from datetime import UTC
 from pathlib import Path
 
 import httpx
@@ -62,6 +63,37 @@ def run_publish(conn, settings: Settings, story_id: str) -> dict:
             "UPDATE stories SET status='publishing_blocked' WHERE id=%s", (story_id,)
         )
         raise PublishError("publish_enabled is off; story set to publishing_blocked")
+
+    # Publish only once per publish_interval_minutes, even though ticks run
+    # every 30 min. Park the job for the remaining interval so it retries later.
+    last_pub = conn.execute(
+        """SELECT published_at FROM publications
+           WHERE status = 'published'
+           ORDER BY published_at DESC LIMIT 1""",
+    ).fetchone()
+    if last_pub:
+        from datetime import datetime, timedelta
+        last_pub_at = last_pub["published_at"]
+        if last_pub_at.tzinfo is None:
+            last_pub_at = last_pub_at.replace(tzinfo=UTC)
+        interval = timedelta(minutes=settings.publish_interval_minutes)
+        next_allowed = last_pub_at + interval
+        if datetime.now(UTC) < next_allowed:
+            wait_seconds = int((next_allowed - datetime.now(UTC)).total_seconds())
+            conn.execute(
+                """UPDATE jobs
+                   SET status='pending', locked_by=NULL, locked_at=NULL,
+                       run_after=now() + make_interval(secs => %s),
+                       last_error=NULL
+                   WHERE kind='publish' AND payload->>'story_id' = %s
+                     AND status='running'""",
+                (wait_seconds, str(story_id)),
+            )
+            return {
+                "skipped": "publish_interval",
+                "story_id": str(story_id),
+                "retry_in_seconds": wait_seconds,
+            }
 
     # One story, one post. A re-run after a lost reply must not double-post.
     already = conn.execute(
