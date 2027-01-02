@@ -26,6 +26,7 @@ WINDOW_END_MIN = 17 * 60 + 30    # 17:30 UTC = 23:00 IST
 NO_CARD_MINUTES = 180
 ALERT_THROTTLE_MINUTES = 60
 LAST_ALERT_KEY = "last_alert_at"
+DAILY_DIGEST_KEY = "last_daily_digest_date"
 
 
 def _utc_now() -> datetime.datetime:
@@ -129,4 +130,87 @@ def maybe_alert(conn, settings: Settings, now: datetime.datetime | None = None) 
         )
         return issues
     except Exception:  # noqa: BLE001 - alerting must never break a tick
+        return None
+
+
+def daily_digest(
+    conn,
+    settings: Settings,
+    now: datetime.datetime | None = None,
+) -> list[str] | None:
+    """Send one daily digest summarizing the day's pipeline activity.
+
+    Only fires once per calendar day, only while the tick window is open,
+    and only if an admin chat is configured.
+    """
+    if not (settings.telegram_admin_chat_id or "").strip():
+        return None
+    now = now or _utc_now()
+    if not window_open(now):
+        return None
+
+    today = now.date().isoformat()
+    try:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = %s", (DAILY_DIGEST_KEY,)
+        ).fetchone()
+        if row and row["value"] == today:
+            return None  # already sent today
+    except Exception:
+        pass
+
+    try:
+        # Cards published today
+        pubs = conn.execute(
+            """SELECT count(*) AS n, count(DISTINCT story_id) AS stories
+               FROM publications
+               WHERE status = 'published'
+                 AND published_at >= now() - interval '24 hours'"""
+        ).fetchone()
+        cards = pubs["n"] if pubs else 0
+        stories = pubs["stories"] if pubs else 0
+
+        # Jobs parked today
+        parked = conn.execute(
+            """SELECT count(*) AS n FROM jobs
+               WHERE status = 'pending'
+                 AND last_error LIKE 'parked(quota)%'
+                 AND updated_at >= now() - interval '24 hours'"""
+        ).fetchone()["n"]
+
+        # Dead jobs today
+        dead = conn.execute(
+            """SELECT count(*) AS n FROM jobs
+               WHERE status = 'dead'
+                 AND updated_at >= now() - interval '24 hours'"""
+        ).fetchone()["n"]
+
+        # Ticks run today
+        ticks = conn.execute(
+            """SELECT count(*) AS n FROM jobs
+               WHERE kind = 'tick' AND status = 'done'
+                 AND created_at >= now() - interval '24 hours'"""
+        ).fetchone()["n"]
+
+        lines = [
+            "📊 Hindu Watch daily digest",
+            f"Cards published: {cards} ({stories} stories)",
+            f"Jobs parked (quota): {parked}",
+            f"Jobs dead: {dead}",
+        ]
+        if ticks:
+            lines.append(f"Ticks run: {ticks}")
+
+        text = "\n".join(lines)
+        if not _send(settings, text):
+            return None
+
+        conn.execute(
+            """INSERT INTO settings (key, value, updated_at)
+               VALUES (%s, %s::jsonb, now())
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()""",
+            (DAILY_DIGEST_KEY, json.dumps(today)),
+        )
+        return lines
+    except Exception:  # noqa: BLE001
         return None

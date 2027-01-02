@@ -357,12 +357,15 @@ def _cmd_tick(args) -> int:
     # Quiet failure is the worst failure: tell the operator when the pipeline
     # has stopped producing cards or jobs are dying.
     try:
-        from .alerts import maybe_alert
+        from .alerts import daily_digest, maybe_alert
 
         with connection(settings) as conn:
             alerts = maybe_alert(conn, settings)
+            digest = daily_digest(conn, settings)
         if alerts:
             emit({"alerts": alerts})
+        if digest:
+            emit({"daily_digest": digest})
     except Exception:  # noqa: BLE001 - alerting must never break a tick
         pass
 
