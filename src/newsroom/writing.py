@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from .config import Settings
 from .db import enqueue
@@ -106,6 +107,28 @@ def build_revision_block(previous: dict | None, feedback: list[str]) -> str:
     )
 
 
+_NUMBER_RE = re.compile(r"\b\d{1,4}(?:[.,]\d+)?\b")
+_ACRONYM_RE = re.compile(r"\b[A-Z][A-Z0-9]{1,7}\b")
+
+
+def unsupported_details(text: str, allowed: str) -> list[str]:
+    """Numbers and Latin acronyms in the draft that the report never stated.
+
+    A cheap, deterministic self-check that runs before the reviewer: it cannot
+    judge a name against a role, but it reliably catches invented figures and
+    made-up abbreviations, which are the most common fabrication.
+    """
+    allowed_low = (allowed or "").lower()
+    issues: list[str] = []
+    for number in sorted(set(_NUMBER_RE.findall(text or ""))):
+        if number.lower() not in allowed_low:
+            issues.append(f"number {number} is not in the confirmed facts")
+    for acronym in sorted(set(_ACRONYM_RE.findall(text or ""))):
+        if acronym.lower() not in allowed_low:
+            issues.append(f"acronym {acronym} is not in the confirmed facts")
+    return issues[:8]
+
+
 def feedback_list(review: dict) -> list[str]:
     """Reviewer feedback as clean strings, accepting a string or a list."""
     raw = review.get("feedback") or []
@@ -173,25 +196,44 @@ def run_write(conn, settings: Settings, story_id) -> dict:
             list(feedback),
         )
     meta: dict = {}
-    draft = complete_json(
-        settings,
-        "research",  # reuse writing-capable model slot; task routing can evolve later
-        WRITE_PROMPT.format(
-            title=row["title"],
-            url=row["canonical_url"],
-            summary=row["summary_english"] or "",
-            confirmed=_j(row["confirmed_facts"]),
-            claims=_j(row["reported_claims"]),
-            allegations=_j(row["allegations"]),
-            official=_j(row["official_statements"]),
-            unverified=_j(row["unverified"]),
-            timeline=_j(row["timeline"]),
-            revision_block=revision_block,
-        ),
-        max_tokens=2200,
-        story_id=str(story_id),
-        meta=meta,
+
+    def ask(extra_block: str) -> dict:
+        return complete_json(
+            settings,
+            "research",  # reuse writing-capable model slot; task routing can evolve later
+            WRITE_PROMPT.format(
+                title=row["title"],
+                url=row["canonical_url"],
+                summary=row["summary_english"] or "",
+                confirmed=_j(row["confirmed_facts"]),
+                claims=_j(row["reported_claims"]),
+                allegations=_j(row["allegations"]),
+                official=_j(row["official_statements"]),
+                unverified=_j(row["unverified"]),
+                timeline=_j(row["timeline"]),
+                revision_block=extra_block,
+            ),
+            max_tokens=2200,
+            story_id=str(story_id),
+            meta=meta,
+        )
+
+    draft = ask(revision_block)
+
+    # Self-check before the reviewer sees it: every number and acronym must
+    # exist in the allowed facts. One silent rewrite is cheaper than a full
+    # review round-trip, and the reviewer still has the final say.
+    allowed_text = _j(row["confirmed_facts"]) + " " + _j(row["official_statements"])
+    first_text = " ".join(
+        [
+            str(draft.get("headline") or ""),
+            str(draft.get("dek") or ""),
+            " ".join(str(p) for p in (draft.get("body_paragraphs") or [])),
+        ]
     )
+    problems = unsupported_details(first_text, allowed_text)
+    if problems:
+        draft = ask(build_revision_block(draft, problems))
 
     headline = str(draft.get("headline") or "").strip()[:200]
     dek = str(draft.get("dek") or "").strip()[:500]

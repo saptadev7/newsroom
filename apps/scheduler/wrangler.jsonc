@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "newsroom-scheduler",
+  "main": "src/index.js",
+  "compatibility_date": "2025-03-01",
+  "observability": { "enabled": true },
+  "triggers": {
+    "crons": ["*/30 3-17 * * *"]
+  }
+}

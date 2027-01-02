@@ -66,6 +66,9 @@ class Settings(BaseSettings):
 
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+    # Ops alerts (stale pipeline, dead jobs) go here, not to the public channel.
+    # Leave empty to disable alerting.
+    telegram_admin_chat_id: str = ""
 
     worker_id: str = ""
     job_batch: int = 5

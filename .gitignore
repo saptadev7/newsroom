@@ -27,3 +27,6 @@ out/
 
 # tick logs (machine-local audit trail)
 logs/
+
+# wrangler local cache
+.wrangler/

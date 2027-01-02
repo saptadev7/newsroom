@@ -32,6 +32,7 @@ jobs:
       PUBLISH_PROVIDER: telegram
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
       MODEL_RESEARCH: gemini-flash-lite-latest
       MODEL_WRITING: gemini-flash-lite-latest
       MODEL_CLASSIFY: gemini-flash-lite-latest

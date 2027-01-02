@@ -53,6 +53,15 @@ def _is_quota(status: int, body: str) -> bool:
     return any(sig in low for sig in QUOTA_SIGNALS)
 
 
+# Provider-side outages (5xx) and timeouts are transient: retry on the next
+# tick instead of burning a job attempt on something that will recover.
+TRANSIENT_STATUS = frozenset({408, 500, 502, 503, 504})
+
+
+class TransientError(QuotaError):
+    """A provider is down or overloaded; parking is the correct response."""
+
+
 def _clean(text: str) -> str:
     """Unwrap fences, then keep only the outermost JSON object if need be."""
     t = text.strip().strip(TICK * 3).strip().strip(TICK).strip()
@@ -79,6 +88,8 @@ def _gemini(settings: Settings, model: str, prompt: str, max_tokens: int) -> str
         timeout=HTTP_TIMEOUT,
     )
     if r.status_code != 200:
+        if r.status_code in TRANSIENT_STATUS:
+            raise TransientError(f"gemini {model} {r.status_code}: {r.text[:200]}")
         if _is_quota(r.status_code, r.text):
             raise QuotaError(f"gemini {model} {r.status_code}: {r.text[:200]}")
         raise LLMError(f"gemini {model} {r.status_code}: {r.text[:200]}")
@@ -103,6 +114,8 @@ def _groq(settings: Settings, model: str, prompt: str, max_tokens: int) -> str:
         timeout=HTTP_TIMEOUT,
     )
     if r.status_code != 200:
+        if r.status_code in TRANSIENT_STATUS:
+            raise TransientError(f"groq {model} {r.status_code}: {r.text[:200]}")
         if _is_quota(r.status_code, r.text):
             raise QuotaError(f"groq {model} {r.status_code}: {r.text[:200]}")
         raise LLMError(f"groq {model} {r.status_code}: {r.text[:200]}")
@@ -134,6 +147,8 @@ def _openrouter(settings: Settings, model: str, prompt: str, max_tokens: int) ->
     if r.status_code == 400 and "response_format" in r.text.lower():
         r = httpx.post(url, headers=headers, json=payload, timeout=HTTP_TIMEOUT)
     if r.status_code != 200:
+        if r.status_code in TRANSIENT_STATUS:
+            raise TransientError(f"openrouter {model} {r.status_code}: {r.text[:200]}")
         if _is_quota(r.status_code, r.text):
             raise QuotaError(f"openrouter {model} {r.status_code}: {r.text[:200]}")
         raise LLMError(f"openrouter {model} {r.status_code}: {r.text[:200]}")

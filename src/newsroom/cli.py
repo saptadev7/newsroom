@@ -282,6 +282,19 @@ def _cmd_tick(args) -> int:
                         traceback.print_exc()
 
     emit({"claimed": total_claimed, "ok": ran, "failed": failed})
+
+    # Quiet failure is the worst failure: tell the operator when the pipeline
+    # has stopped producing cards or jobs are dying.
+    try:
+        from .alerts import maybe_alert
+
+        with connection(settings) as conn:
+            alerts = maybe_alert(conn, settings)
+        if alerts:
+            emit({"alerts": alerts})
+    except Exception:  # noqa: BLE001 - alerting must never break a tick
+        pass
+
     return 0 if failed == 0 else 1
 
 
