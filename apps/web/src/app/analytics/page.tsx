@@ -96,7 +96,7 @@ export default async function AnalyticsPage({
 
       {data ? (
         <>
-          <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
             <KpiCard
               label="Published"
               value={String(data.totals.published)}
@@ -119,6 +119,15 @@ export default async function AnalyticsPage({
               value={String(data.totals.revisionCount)}
               hint="drafts waiting on a rewrite"
               tone={data.totals.revisionCount ? "warn" : "good"}
+            />
+            <KpiCard
+              label="Median to publish"
+              value={
+                data.queueLatency.medianMinutes
+                  ? `${Math.round(data.queueLatency.medianMinutes)}m`
+                  : "—"
+              }
+              hint={`p95 ${data.queueLatency.p95Minutes}m`}
             />
           </section>
 

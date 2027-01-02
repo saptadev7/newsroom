@@ -494,19 +494,13 @@ function pctNum(part: number, total: number): number {
 }
 
 function whereRange(range: string): string {
-  switch (range) {
-    case "24h":
-      return "now() - interval '24 hours'";
-    case "30d":
-      return "now() - interval '30 days'";
-    default:
-      return "now() - interval '7 days'";
-  }
+  const days = range === "24h" ? 1 : range === "30d" ? 30 : 7;
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 }
 
 export async function getAnalytics(range: "24h" | "7d" | "30d" = "7d"): Promise<AnalyticsSnapshot> {
   const sql = db();
-  const win = whereRange(range);
+  const since = whereRange(range);
 
   const [
     storyStatusRows,
@@ -518,10 +512,11 @@ export async function getAnalytics(range: "24h" | "7d" | "30d" = "7d"): Promise<
     categoryRows,
     relevanceRows,
     funnelReachRows,
+    latencyRows,
   ] = await Promise.all([
     sql`SELECT status, count(*)::int AS n FROM stories WHERE merged_into IS NULL GROUP BY status`,
     sql`SELECT date_trunc('day', published_at)::date AS date, count(*)::int AS n
-         FROM publications WHERE status='published' AND published_at >= ${win} GROUP BY 1 ORDER BY 1`,
+         FROM publications WHERE status='published' AND published_at >= ${since} GROUP BY 1 ORDER BY 1`,
     sql`SELECT verdict, count(*)::int AS n FROM editorial_reviews GROUP BY verdict`,
     sql`SELECT src.name AS source, count(s.id)::int AS stories,
              sum(CASE WHEN p.status='published' THEN 1 ELSE 0 END)::int AS published
@@ -536,7 +531,7 @@ export async function getAnalytics(range: "24h" | "7d" | "30d" = "7d"): Promise<
              round(avg(latency_ms))::int AS latency_avg
          FROM agent_runs GROUP BY model ORDER BY calls DESC LIMIT 12`,
     sql`SELECT date_trunc('day', created_at)::date AS date, count(*)::int AS calls
-         FROM agent_reach_usage WHERE created_at >= ${win} GROUP BY 1 ORDER BY 1`,
+         FROM agent_reach_usage WHERE created_at >= ${since} GROUP BY 1 ORDER BY 1`,
     sql`SELECT category, count(*)::int AS n FROM stories WHERE merged_into IS NULL AND category IS NOT NULL GROUP BY category ORDER BY n DESC LIMIT 10`,
     sql`SELECT CASE WHEN relevance_score >= 0.8 THEN 'High (0.8-1.0)'
                    WHEN relevance_score >= 0.5 THEN 'Med (0.5-0.79)'
@@ -549,6 +544,15 @@ export async function getAnalytics(range: "24h" | "7d" | "30d" = "7d"): Promise<
              (SELECT count(*) FROM editorial_reviews) AS reviewed,
              (SELECT count(*) FROM generated_images) AS rendered,
              (SELECT count(*) FROM publications WHERE status='published') AS published`,
+    sql`SELECT
+             COALESCE(percentile_cont(0.5) WITHIN GROUP (
+               ORDER BY EXTRACT(EPOCH FROM (p.published_at - s.discovered_at)) / 60
+             )::float, 0) AS median,
+             COALESCE(percentile_cont(0.95) WITHIN GROUP (
+               ORDER BY EXTRACT(EPOCH FROM (p.published_at - s.discovered_at)) / 60
+             )::float, 0) AS p95
+         FROM publications p JOIN stories s ON s.id = p.story_id
+         WHERE p.status='published'`,
   ]);
 
   const totals: Record<string, number> = {};
@@ -586,28 +590,31 @@ export async function getAnalytics(range: "24h" | "7d" | "30d" = "7d"): Promise<
       ];
     })(),
     reviewOutcome: (reviewRows as Record<string, unknown>[]).map((r) => ({
-      label: String(r.verdict ?? "—"),
+      label: String(r.verdict ?? "â€”"),
       value: Number(r.n),
     })),
     sourceMix: (sourceRows as unknown as AnyRow[]).map((r) => ({
-      source: str(r, "source") ?? "—",
+      source: str(r, "source") ?? "â€”",
       stories: num(r, "stories"),
       published: num(r, "published"),
     })),
     models: (modelRows as unknown as AnyRow[]).map((r) => ({
-      model: str(r, "model") ?? "—",
+      model: str(r, "model") ?? "â€”",
       calls: num(r, "calls"),
       ok: num(r, "ok"),
       failed: num(r, "failed"),
       latencyAvg: num(r, "latency_avg"),
     })),
-    queueLatency: { medianMinutes: 0, p95Minutes: 0 },
+    queueLatency: {
+      medianMinutes: Math.round(num((latencyRows as unknown as AnyRow[])[0], "median")),
+      p95Minutes: Math.round(num((latencyRows as unknown as AnyRow[])[0], "p95")),
+    },
     categoryMix: (categoryRows as unknown as AnyRow[]).map((r) => ({
-      category: str(r, "category") ?? "—",
+      category: str(r, "category") ?? "â€”",
       count: num(r, "n"),
     })),
     relevanceBuckets: (relevanceRows as unknown as AnyRow[]).map((r) => ({
-      label: str(r, "bucket") ?? "—",
+      label: str(r, "bucket") ?? "â€”",
       count: num(r, "n"),
     })),
     reachUsage: (reachRows as unknown as AnyRow[]).map((r) => ({
