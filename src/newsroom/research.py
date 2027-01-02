@@ -14,7 +14,7 @@ from selectolax.lexbor import LexborHTMLParser
 
 from .config import Settings
 from .llm import complete_json
-from .normalize import canonical_url
+from .normalize import canonical_url, lexical_similarity
 
 MAX_CHARS = 7000
 # Some publishers 403 obvious bot UAs; present as a normal browser.
@@ -125,9 +125,51 @@ def _as_list(value) -> list:
     return value if isinstance(value, list) else []
 
 
+def _adjudicate_duplicate(
+    settings: Settings, new_title: str, new_facts: set, cluster: list
+) -> str:
+    """LLM decides: same news (skip) or new update on same topic (publish).
+
+    Returns 'duplicate' or 'new_update'. On any parsing failure, defaults to
+    'new_update' — never block legitimate news on an adjudicator error.
+    """
+    context = "\n".join(
+        f"- {row['title'] or '(no title)'}"
+        f" | facts: {', '.join(str(f) for f in _as_list(row['confirmed_facts']))[:220]}"
+        for row in cluster
+    )
+    prompt = (
+        "You are an editorial duplicate-detector for a Hindu news watchroom.\n\n"
+        f"NEW STORY: \"{new_title}\"\n"
+        f"NEW FACTS: {json.dumps(sorted(new_facts), ensure_ascii=False)}\n\n"
+        "RECENTLY PUBLISHED CARDS ON THE SAME TOPIC (last 2 days):\n"
+        f"{context}\n\n"
+        "Decide: Is the new story the SAME NEWS as one of the published cards "
+        "(same event, same core facts, just re-reported by another outlet)? "
+        "Or is it a NEW UPDATE on the same topic (new developments: new arrests, "
+        "new statements, new dates, new casualties, new locations, new quotes)?\n\n"
+        "Reply with JSON only:\n"
+        "{\n"
+        '  "decision": "duplicate" | "new_update",\n'
+        '  "reason": "one sentence explaining why"\n'
+        "}\n"
+    )
+    try:
+        result = complete_json(
+            settings, 'classify', prompt, max_tokens=512,
+        )
+        if isinstance(result, dict):
+            decision = str(result.get('decision', 'new_update')).strip().lower()
+            if decision in ('duplicate', 'new_update'):
+                return decision
+    except Exception:
+        pass  # never block legitimate news on an adjudicator failure
+    return 'new_update'
+
+
 def run_research(conn, settings: Settings, story_id) -> dict:
     story = conn.execute(
-        'SELECT id, canonical_url, title FROM stories WHERE id = %s', (story_id,)
+        'SELECT id, canonical_url, title, category FROM stories WHERE id = %s', (story_id,)
     ).fetchone()
     if not story:
         # Story was archived or removed after this job was queued: obsolete, not a failure.
@@ -159,11 +201,12 @@ def run_research(conn, settings: Settings, story_id) -> dict:
     if isinstance(report, list):
         raise RuntimeError('research model returned a list, not an object')
 
-    # Semantic duplicate check: if a card published in the last 2 days covers
-    # the same event (overlapping confirmed facts), this is a duplicate - archive it.
+    # Duplicate intelligence: same event = skip; same topic but a real update = publish.
+    # Only compare against cards published in the last 2 days.
     new_facts = set(_as_list(report.get('confirmed_facts')))
+    story_category = story['category']
     recent = conn.execute(
-        """SELECT s.id, s.title, r.confirmed_facts
+        """SELECT s.id, s.title, s.category, r.confirmed_facts
            FROM stories s
            JOIN research_reports r ON r.story_id = s.id
            JOIN publications p ON p.story_id = s.id AND p.status = 'published'
@@ -171,20 +214,63 @@ def run_research(conn, settings: Settings, story_id) -> dict:
              AND s.id <> %s""",
         (story_id,),
     ).fetchall()
+
+    # Cluster: same category, or meaningfully similar title (same event family).
+    cluster = []
     for row in recent:
-        old_facts = set(_as_list(row['confirmed_facts']))
-        if not new_facts or not old_facts:
-            continue
-        overlap = len(new_facts & old_facts)
-        union = len(new_facts | old_facts)
-        if union and overlap / union >= 0.5:
-            conn.execute(
-                """UPDATE stories SET status = 'archived', relevance_score = 0
-                   WHERE id = %s""",
-                (story_id,),
-            )
-            return {'skipped': 'duplicate event', 'duplicate_of': str(row['id']),
-                    'story_id': str(story_id)}
+        same_category = story_category and story_category == row['category']
+        title_sim = lexical_similarity(story['title'], row['title']) if row['title'] else 0.0
+        if same_category or title_sim >= 0.35:
+            cluster.append(row)
+
+    if cluster and new_facts:
+        # Find the closest previously published card on this topic.
+        best = None  # (jaccard, novelty, row)
+        for row in cluster:
+            old_facts = set(_as_list(row['confirmed_facts']))
+            if not old_facts:
+                continue
+            overlap = len(new_facts & old_facts)
+            union = len(new_facts | old_facts)
+            jaccard = overlap / union if union else 0.0
+            novelty = len(new_facts - old_facts) / len(new_facts)
+            if best is None or jaccard > best[0]:
+                best = (jaccard, novelty, row)
+
+        if best:
+            jaccard, novelty, best_row = best
+            if jaccard >= 0.60 and novelty <= 0.20:
+                # Same news: same event, same facts, just re-reported.
+                conn.execute(
+                    """UPDATE stories SET status = 'archived', relevance_score = 0
+                       WHERE id = %s""",
+                    (story_id,),
+                )
+                return {
+                    'skipped': 'duplicate event',
+                    'duplicate_of': str(best_row['id']),
+                    'story_id': str(story_id),
+                }
+            if jaccard <= 0.30 or novelty >= 0.60:
+                # Clearly a different story on the same topic — publish.
+                pass
+            else:
+                # Borderline: ask the classifier whether this is the same news
+                # or a genuine new update on the same topic.
+                decision = _adjudicate_duplicate(
+                    settings, story['title'], new_facts, cluster[:5]
+                )
+                if decision == 'duplicate':
+                    conn.execute(
+                        """UPDATE stories SET status = 'archived', relevance_score = 0
+                           WHERE id = %s""",
+                        (story_id,),
+                    )
+                    return {
+                        'skipped': 'duplicate event (adjudicated)',
+                        'duplicate_of': str(best_row['id']),
+                        'story_id': str(story_id),
+                    }
 
     research_source_id = conn.execute(
         '''
