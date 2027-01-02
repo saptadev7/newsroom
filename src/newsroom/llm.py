@@ -35,6 +35,84 @@ TICK = chr(96)
 HTTP_TIMEOUT = httpx.Timeout(45.0, connect=10.0, write=10.0, pool=10.0)
 CHAIN_BUDGET_SECONDS = 150
 
+
+# Circuit breaker: if a provider fails N times in a row, skip it for a cooldown
+# window so a dead provider doesn't burn every LLM job in every tick.
+CIRCUIT_FAILURE_THRESHOLD = 3
+CIRCUIT_COOLDOWN_SECONDS = 1800  # 30 minutes
+CIRCUIT_STATE_KEY = "provider_circuit"
+
+
+def _load_circuit_state(conn) -> dict:
+    """Read per-provider failure counts and cooldowns from the settings table."""
+    try:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = %s", (CIRCUIT_STATE_KEY,)
+        ).fetchone()
+        if row and row["value"]:
+            return row["value"] if isinstance(row["value"], dict) else json.loads(row["value"])
+    except Exception:
+        pass
+    return {}
+
+
+def _save_circuit_state(conn, state: dict) -> None:
+    """Persist per-provider circuit state so it survives across ticks."""
+    try:
+        conn.execute(
+            """INSERT INTO settings (key, value, updated_at)
+               VALUES (%s, %s::jsonb, now())
+               ON CONFLICT (key) DO UPDATE
+               SET value = %s::jsonb, updated_at = now()""",
+            (CIRCUIT_STATE_KEY, json.dumps(state), json.dumps(state)),
+        )
+    except Exception:
+        pass  # circuit state must never kill a job
+
+
+def _circuit_is_open(state: dict, provider: str) -> bool:
+    """True if the provider is currently in cooldown."""
+    entry = state.get(provider)
+    if not isinstance(entry, dict):
+        return False
+    failures = int(entry.get("failures", 0))
+    cooldown_until = entry.get("cooldown_until")
+    if failures < CIRCUIT_FAILURE_THRESHOLD:
+        return False
+    if not cooldown_until:
+        return False
+    try:
+        return datetime.datetime.now(datetime.UTC) < datetime.datetime.fromisoformat(
+            cooldown_until
+        )
+    except (ValueError, TypeError):
+        return False
+
+
+def _circuit_record_failure(state: dict, provider: str) -> dict:
+    """Increment failure count; start cooldown when threshold is reached."""
+    entry = dict(state.get(provider, {}))
+    failures = int(entry.get("failures", 0)) + 1
+    entry["failures"] = failures
+    if failures >= CIRCUIT_FAILURE_THRESHOLD:
+        entry["cooldown_until"] = (
+            datetime.datetime.now(datetime.UTC)
+            + datetime.timedelta(seconds=CIRCUIT_COOLDOWN_SECONDS)
+        ).isoformat()
+    state[provider] = entry
+    return state
+
+
+def _circuit_record_success(state: dict, provider: str) -> dict:
+    """Reset failure count on a successful call."""
+    entry = state.get(provider)
+    if isinstance(entry, dict) and int(entry.get("failures", 0)) > 0:
+        entry["failures"] = 0
+        entry.pop("cooldown_until", None)
+        state[provider] = entry
+    return state
+
+
 QUOTA_SIGNALS = (
     "quota",
     "rate limit",
@@ -228,6 +306,10 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
     answered, so the row that stores the result does not claim "gemini" for
     work Groq did.
     """
+    # Load per-provider circuit state so dead providers aren't retried every tick.
+    with connection(settings) as conn:
+        circuit_state = _load_circuit_state(conn)
+
     # choose the model list for this task
     chain: list[tuple[str, str]] = []
     if task == "research":
@@ -251,10 +333,17 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
     quota_hits = 0
     any_quota = False
     deadline = datetime.datetime.now() + datetime.timedelta(seconds=CHAIN_BUDGET_SECONDS)
+
+    # Load per-provider circuit state so a dead provider isn't retried every tick.
+    circuit_state = _load_circuit_state(conn)
+
     for provider, model in chain:
         if datetime.datetime.now() > deadline:
             errors.append("chain budget exhausted")
             break
+        if _circuit_is_open(circuit_state, provider):
+            errors.append(f"{provider}:circuit_open")
+            continue
         attempts += 1
         start = datetime.datetime.now()
         try:
@@ -270,20 +359,27 @@ def complete_json(settings: Settings, task: str, prompt: str, *, max_tokens: int
             if meta is not None:
                 meta["provider"] = provider
                 meta["model"] = model
+            circuit_state = _circuit_record_success(circuit_state, provider)
             return parsed
         except (LLMError, json.JSONDecodeError, httpx.HTTPError) as exc:
             if isinstance(exc, TransientError):
                 # Transient outage: try the next provider, don't park.
+                circuit_state = _circuit_record_failure(circuit_state, provider)
                 pass
             elif isinstance(exc, QuotaError):
                 quota_hits += 1
                 any_quota = True
+                circuit_state = _circuit_record_failure(circuit_state, provider)
             latency_ms = int((datetime.datetime.now() - start).total_seconds() * 1000)
             errors.append(f"{provider}:{type(exc).__name__}:{exc}"[:150])
             _record(
                 settings, task, story_id, provider, model, None, None,
                 latency_ms, str(exc)[:500],
             )
+
+    # Persist circuit state so the next tick knows which providers are cooling down.
+    with connection(settings) as conn:
+        _save_circuit_state(conn, circuit_state)
 
     # Every provider was rate-limited/quota-exhausted: park, do not burn attempts.
     if attempts and quota_hits == attempts:
